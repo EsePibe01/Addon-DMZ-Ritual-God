@@ -1,0 +1,23 @@
+{
+  "parent": "dmzgodritualmastered:divine_mastery_100",
+  "display": {
+    "icon": {
+      "item": "minecraft:magma_cream"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.adrenaline.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.adrenaline.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "adrenaline": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

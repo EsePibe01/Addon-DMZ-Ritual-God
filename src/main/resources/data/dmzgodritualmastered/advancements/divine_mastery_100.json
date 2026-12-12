@@ -1,0 +1,23 @@
+{
+  "parent": "dmzgodritualmastered:absorbed_divine_power",
+  "display": {
+    "icon": {
+      "item": "minecraft:nether_star"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.mastery.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.mastery.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "mastery_100": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

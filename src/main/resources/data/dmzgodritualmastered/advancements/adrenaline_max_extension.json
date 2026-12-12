@@ -1,0 +1,23 @@
+{
+  "parent": "dmzgodritualmastered:adrenaline_mode",
+  "display": {
+    "icon": {
+      "item": "minecraft:blaze_powder"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.max_extension.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.max_extension.desc"
+    },
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "extended": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

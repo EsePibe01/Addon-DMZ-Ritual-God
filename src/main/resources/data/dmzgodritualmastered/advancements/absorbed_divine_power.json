@@ -1,0 +1,23 @@
+{
+  "parent": "dmzgodritualmastered:root",
+  "display": {
+    "icon": {
+      "item": "minecraft:fire_charge"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.absorbed.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.absorbed.desc"
+    },
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "absorbed": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

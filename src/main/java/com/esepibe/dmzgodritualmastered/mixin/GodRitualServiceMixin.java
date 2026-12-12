@@ -53,6 +53,10 @@ public abstract class GodRitualServiceMixin {
         if (!GodRitualHelper.isSaiyan(data)) return;
 
         UUID playerId = player.getUUID();
+        if (GodKiRetentionTracker.isAdrenalineActive(playerId)) {
+            ci.cancel();
+            return;
+        }
         boolean wasFlickering = GodKiRetentionTracker.isFlickering(playerId);
         if (!GodRitualHelper.isActiveForm(data) && !wasFlickering) {
             return;

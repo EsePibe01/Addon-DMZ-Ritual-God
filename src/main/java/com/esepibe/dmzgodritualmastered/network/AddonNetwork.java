@@ -30,6 +30,18 @@ public final class AddonNetwork {
                 SyncAbsorbedGodKiS2C::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT)
         );
+        CHANNEL.registerMessage(
+                1,
+                AdrenalineBurstS2C.class,
+                AdrenalineBurstS2C::encode,
+                AdrenalineBurstS2C::decode,
+                AdrenalineBurstS2C::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+    }
+
+    public static void sendToPlayer(ServerPlayer player, Object msg) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
     }
 
     public static void sendToPlayerAndTracking(ServerPlayer player, Object msg) {

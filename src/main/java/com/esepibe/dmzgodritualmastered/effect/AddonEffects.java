@@ -13,5 +13,8 @@ public final class AddonEffects {
     public static final RegistryObject<MobEffect> DIVINE_POWER =
             MOB_EFFECTS.register("divine_power", DivinePowerEffect::new);
 
+    public static final RegistryObject<MobEffect> ADRENALINE_MODE =
+            MOB_EFFECTS.register("adrenaline_mode", AdrenalineEffect::new);
+
     private AddonEffects() {}
 }

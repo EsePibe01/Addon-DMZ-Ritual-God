@@ -6,8 +6,11 @@ license="MIT"
 modId="dmzgodritualmastered"
 version="${mod_version}"
 displayName="${mod_name}"
+authors="EsePibe01"
+displayURL="https://github.com/EsePibe01/Addon-DMZ-Ritual-God"
+logoFile="assets/dmzgodritualmastered/textures/mob_effect/divine_power.png"
 description='''
-Addon para Dragon Mine Z: parpadeo lento al inicio y constante despues entre SSJ God y SSJ Dominado al expirar el ritual; al terminar deja en SSJ Dominado con 15% de probabilidad de conservar el poder divino (incluido RES) durante 5 minutos con outline dorado y leve rojizo.
+Addon para Dragon Mine Z (1.20.1 Forge): transicion organica del ritual SSJ God a SSJ Dominado con absorcion de Ki Divino, Maestria Divina sincronizada, Modo Adrenalina con explosion de poder, musica tematica, logros bilingues y comandos /dmzgod.
 '''
 
 [[dependencies.dmzgodritualmastered]]

@@ -1,0 +1,23 @@
+{
+  "parent": "dmzgodritualmastered:adrenaline_mode",
+  "display": {
+    "icon": {
+      "item": "minecraft:totem_of_undying"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.survived_lethal.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.survived_lethal.desc"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "survived": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

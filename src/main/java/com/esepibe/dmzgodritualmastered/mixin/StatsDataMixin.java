@@ -19,10 +19,13 @@ public abstract class StatsDataMixin {
         if (owner == null) {
             return;
         }
-        if (!GodKiRetentionTracker.isFlickering(owner) && !GodKiRetentionTracker.hasAbsorbedGodKi(owner)) {
+        boolean flickering = GodKiRetentionTracker.isFlickering(owner);
+        boolean adrenaline = GodKiRetentionTracker.isAdrenalineActive(owner);
+        boolean absorbed = GodKiRetentionTracker.hasAbsorbedGodKi(owner);
+        if (!flickering && !adrenaline && !absorbed) {
             return;
         }
-        if (!GodKiRetentionTracker.isFlickering(owner) && !GodKiRetentionTracker.isTargetFormActive(self)) {
+        if (!flickering && !adrenaline && !GodKiRetentionTracker.isTargetFormActive(self)) {
             return;
         }
         double current = cir.getReturnValue();

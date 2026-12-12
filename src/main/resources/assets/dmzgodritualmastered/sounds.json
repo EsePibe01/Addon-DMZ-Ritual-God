@@ -1,0 +1,12 @@
+{
+  "hero_flow": {
+    "subtitle": "sound.dmzgodritualmastered.hero_flow",
+    "sounds": [
+      {
+        "name": "dmzgodritualmastered:music/hero_flow",
+        "stream": true,
+        "attenuation_distance": 64
+      }
+    ]
+  }
+}

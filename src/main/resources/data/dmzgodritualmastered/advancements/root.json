@@ -1,0 +1,23 @@
+{
+  "display": {
+    "icon": {
+      "item": "minecraft:blaze_powder"
+    },
+    "title": {
+      "translate": "advancement.dmzgodritualmastered.root.title"
+    },
+    "description": {
+      "translate": "advancement.dmzgodritualmastered.root.desc"
+    },
+    "background": "minecraft:textures/block/red_nether_bricks.png",
+    "frame": "task",
+    "show_toast": false,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "unlock": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}
