@@ -12,6 +12,7 @@ import com.dragonminez.common.stats.StatsProvider;
 import com.dragonminez.common.util.GodRitualHelper;
 import com.dragonminez.common.util.TransformationsHelper;
 import com.esepibe.dmzgodritualmastered.DmzGodRitualMasteredMod;
+import com.esepibe.dmzgodritualmastered.command.AddonCommands;
 import com.esepibe.dmzgodritualmastered.config.AddonConfig;
 import com.esepibe.dmzgodritualmastered.data.GodKiRetentionTracker;
 import com.esepibe.dmzgodritualmastered.data.HybridFormHelper;
@@ -21,10 +22,13 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -43,6 +47,11 @@ public final class AddonEvents {
             new DustParticleOptions(new Vector3f(0.92f, 0.22f, 0.30f), 0.90f);
 
     private AddonEvents() {}
+
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        AddonCommands.register(event.getDispatcher());
+    }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
@@ -106,6 +115,17 @@ public final class AddonEvents {
                 }
             } else {
                 divineState.remainingTicks--;
+                if (divineState.remainingTicks > 0 && divineState.remainingTicks % 20 == 0) {
+                    GodKiRetentionTracker.addDivineMasterySecond(serverPlayer, divineState);
+                }
+                int emberIntervalTicks = Math.max(5, (int) Math.round(AddonConfig.AMBIENT_EMBER_INTERVAL_SECONDS.get() * 20.0));
+                if (AddonConfig.AMBIENT_DIVINE_EMBERS.get()
+                        && AddonConfig.SUBTLE_PARTICLES.get()
+                        && !GodKiRetentionTracker.hasEyeFade(playerId)
+                        && divineState.remainingTicks > 0
+                        && divineState.remainingTicks % emberIntervalTicks == 0) {
+                    spawnAmbientDivineEmbers(serverPlayer);
+                }
                 if (AddonConfig.SHOW_DIVINE_STATUS_ICON.get()
                         && divineState.remainingTicks > 0
                         && !serverPlayer.hasEffect(AddonEffects.DIVINE_POWER.get())) {
@@ -122,8 +142,39 @@ public final class AddonEvents {
                             AddonConfig.TARGET_FORM_GROUP.get(),
                             AddonConfig.TARGET_FORM_NAME.get()
                     );
+                    if (AddonConfig.DIVINE_EXPIRE_SOUND.get()) {
+                        serverPlayer.level().playSound(
+                                null,
+                                serverPlayer.getX(),
+                                serverPlayer.getY(),
+                                serverPlayer.getZ(),
+                                MainSounds.INSTA_FORM_OFF.get(),
+                                SoundSource.PLAYERS,
+                                0.22f,
+                                0.85f
+                        );
+                        serverPlayer.level().playSound(
+                                null,
+                                serverPlayer.getX(),
+                                serverPlayer.getY(),
+                                serverPlayer.getZ(),
+                                SoundEvents.FIRE_EXTINGUISH,
+                                SoundSource.PLAYERS,
+                                0.18f,
+                                1.25f
+                        );
+                    }
                     if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
-                        serverPlayer.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.faded"), true);
+                        if (AddonConfig.ENABLE_DIVINE_MASTERY.get() && AddonConfig.SHOW_MASTERY_ON_EXPIRE.get()) {
+                            int masteryPct = (int) Math.round(GodKiRetentionTracker.getDivineMastery(serverPlayer));
+                            int chancePct = (int) Math.round(GodKiRetentionTracker.getEffectiveAbsorbChance(serverPlayer));
+                            serverPlayer.sendSystemMessage(
+                                    Component.translatable("message.dmzgodritualmastered.faded_with_mastery", masteryPct, chancePct),
+                                    true
+                            );
+                        } else {
+                            serverPlayer.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.faded"), true);
+                        }
                     }
                 } else if (!GodKiRetentionTracker.hasEyeFade(playerId)) {
                     int configuredFadeTicks = (int) Math.round(AddonConfig.DIVINE_OUTLINE_FADE_SECONDS.get() * 20.0);
@@ -240,6 +291,16 @@ public final class AddonEvents {
         serverLevel.sendParticles(ParticleTypes.FLAME, cx, cy, cz, 4, 0.14, 0.16, 0.14, 0.015);
         serverLevel.sendParticles(CHEST_GOLD_FLAME, cx, cy, cz, 5, 0.18, 0.20, 0.18, 0.01);
         serverLevel.sendParticles(CHEST_RED_FLAME, cx, cy, cz, 3, 0.16, 0.18, 0.16, 0.01);
+    }
+
+    private static void spawnAmbientDivineEmbers(ServerPlayer player) {
+        if (!(player.level() instanceof ServerLevel serverLevel)) return;
+        double x = player.getX();
+        double y = player.getY() + 0.72;
+        double z = player.getZ();
+
+        serverLevel.sendParticles(CHEST_GOLD_FLAME, x, y, z, 2, 0.36, 0.34, 0.36, 0.008);
+        serverLevel.sendParticles(CHEST_RED_FLAME, x, y + 0.08, z, 1, 0.32, 0.30, 0.32, 0.008);
     }
 
     private static void applyWaveIndex(
@@ -364,6 +425,47 @@ public final class AddonEvents {
             GodKiRetentionTracker.RetainedDivineState state = GodKiRetentionTracker.getRetainedDivineState(serverPlayer.getUUID());
             if (state != null) {
                 GodKiRetentionTracker.syncNbtTimer(serverPlayer, state);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerClone(PlayerEvent.Clone event) {
+        if (event.getOriginal() instanceof ServerPlayer oldPlayer && event.getEntity() instanceof ServerPlayer newPlayer) {
+            if (!event.isWasDeath() || AddonConfig.KEEP_MASTERY_ON_DEATH.get()) {
+                double mastery = GodKiRetentionTracker.getDivineMastery(oldPlayer);
+                if (mastery > 0.0) {
+                    GodKiRetentionTracker.setDivineMastery(newPlayer, mastery);
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLivingHurt(LivingHurtEvent event) {
+        if (event.isCanceled() || event.getAmount() <= 0.0f || !AddonConfig.ENABLE_DIVINE_MASTERY.get()) return;
+
+        // 1. Maestria al recibir daño con Poder Divino Absorbido activo
+        if (event.getEntity() instanceof ServerPlayer victim && GodKiRetentionTracker.hasAbsorbedGodKi(victim.getUUID())) {
+            double gainDamaged = AddonConfig.MASTERY_GAIN_ON_DAMAGED_PERCENT.get();
+            if (gainDamaged > 0.0) {
+                StatsData data = StatsProvider.get(StatsCapability.INSTANCE, victim).orElse(null);
+                if (data != null && GodKiRetentionTracker.isTargetFormActive(data)) {
+                    GodKiRetentionTracker.addDivineMasteryAmount(victim, gainDamaged);
+                }
+            }
+        }
+
+        // 2. Maestria al golpear a un objetivo con Poder Divino Absorbido activo
+        if (event.getSource() != null && event.getSource().getEntity() instanceof ServerPlayer attacker
+                && attacker != event.getEntity()
+                && GodKiRetentionTracker.hasAbsorbedGodKi(attacker.getUUID())) {
+            double gainHit = AddonConfig.MASTERY_GAIN_ON_HIT_PERCENT.get();
+            if (gainHit > 0.0) {
+                StatsData data = StatsProvider.get(StatsCapability.INSTANCE, attacker).orElse(null);
+                if (data != null && GodKiRetentionTracker.isTargetFormActive(data)) {
+                    GodKiRetentionTracker.addDivineMasteryAmount(attacker, gainHit);
+                }
             }
         }
     }

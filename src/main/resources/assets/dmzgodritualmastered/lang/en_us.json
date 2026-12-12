@@ -2,5 +2,7 @@
   "message.dmzgodritualmastered.reverted_mastered": "The divine power fades: you return to being a Super Saiyan",
   "message.dmzgodritualmastered.absorbed": "The divine power fades, yet you still feel that divine power.",
   "message.dmzgodritualmastered.faded": "The remaining divine power in your body has worn off.",
-  "effect.dmzgodritualmastered.divine_power": "Absorbed Divine Power"
+  "effect.dmzgodritualmastered.divine_power": "Absorbed Divine Power",
+  "message.dmzgodritualmastered.mastery_milestone": "Your body remembers the divine ki (Divine Mastery: %s%%)",
+  "message.dmzgodritualmastered.faded_with_mastery": "Divine power wore off. (Divine Mastery: %s%% | Next chance: %s%%)"
 }

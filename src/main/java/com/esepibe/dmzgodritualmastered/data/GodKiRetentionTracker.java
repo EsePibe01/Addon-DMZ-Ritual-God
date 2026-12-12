@@ -6,6 +6,7 @@ import com.esepibe.dmzgodritualmastered.effect.AddonEffects;
 import com.esepibe.dmzgodritualmastered.network.AddonNetwork;
 import com.esepibe.dmzgodritualmastered.network.SyncAbsorbedGodKiS2C;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.player.Player;
@@ -23,6 +24,7 @@ public final class GodKiRetentionTracker {
     private static final String NBT_ROOT = "dmz_absorbed_god_ki";
     private static final String NBT_STATS = "stats";
     private static final String NBT_TICKS_LEFT = "ticks_left";
+    private static final String NBT_DIVINE_MASTERY = "dmz_divine_mastery_percent";
     private static final String[] TRACKED_STATS = {"STR", "SKP", "RES", "DEF", "STM", "VIT", "PWR", "ENE", "SPEED"};
 
     public static final class RetainedDivineState {
@@ -290,6 +292,59 @@ public final class GodKiRetentionTracker {
         if (divine == null) return fallback;
         Double retained = divine.multipliers.get(key);
         return retained != null ? Math.max(fallback, retained) : fallback;
+    }
+
+    public static double getDivineMastery(ServerPlayer player) {
+        if (player == null) return 0.0;
+        double val = player.getPersistentData().getDouble(NBT_DIVINE_MASTERY);
+        return Math.max(0.0, Math.min(100.0, val));
+    }
+
+    public static void setDivineMastery(ServerPlayer player, double percent) {
+        if (player == null) return;
+        double clamped = Math.max(0.0, Math.min(100.0, percent));
+        player.getPersistentData().putDouble(NBT_DIVINE_MASTERY, clamped);
+    }
+
+    public static double getEffectiveAbsorbChance(ServerPlayer player) {
+        double base = AddonConfig.ABSORB_CHANCE_PERCENT.get();
+        if (!AddonConfig.ENABLE_DIVINE_MASTERY.get()) {
+            return base;
+        }
+        double max = Math.max(base, AddonConfig.MAX_ABSORB_CHANCE_PERCENT.get());
+        double mastery = getDivineMastery(player);
+        return base + (max - base) * (mastery / 100.0);
+    }
+
+    public static void addDivineMasteryAmount(ServerPlayer player, double amountPercent) {
+        if (player == null || amountPercent <= 0.0 || !AddonConfig.ENABLE_DIVINE_MASTERY.get()) return;
+
+        double before = getDivineMastery(player);
+        if (before >= 100.0) return;
+
+        double after = Math.min(100.0, before + amountPercent);
+        setDivineMastery(player, after);
+
+        if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
+            int beforeMilestone = (int) Math.floor(before / 25.0);
+            int afterMilestone = (int) Math.floor(after / 25.0);
+            if (afterMilestone > beforeMilestone && afterMilestone >= 1 && afterMilestone <= 4) {
+                int milestonePercent = afterMilestone * 25;
+                player.sendSystemMessage(
+                        Component.translatable("message.dmzgodritualmastered.mastery_milestone", milestonePercent),
+                        true
+                );
+            }
+        }
+    }
+
+    public static void addDivineMasterySecond(ServerPlayer player, RetainedDivineState state) {
+        if (player == null || state == null || !AddonConfig.ENABLE_DIVINE_MASTERY.get()) return;
+        double gainPerFullBuff = AddonConfig.MASTERY_GAIN_PER_FULL_BUFF_PERCENT.get();
+        if (gainPerFullBuff <= 0.0) return;
+
+        double totalSeconds = Math.max(1.0, state.totalTicks / 20.0);
+        addDivineMasteryAmount(player, gainPerFullBuff / totalSeconds);
     }
 
     public static void clearAll() {

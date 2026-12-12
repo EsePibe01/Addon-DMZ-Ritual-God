@@ -74,7 +74,7 @@ public abstract class GodRitualServiceMixin {
         GodKiRetentionTracker.clearFlicker(playerId);
         ci.cancel();
 
-        double chance = AddonConfig.ABSORB_CHANCE_PERCENT.get();
+        double chance = GodKiRetentionTracker.getEffectiveAbsorbChance(player);
         boolean absorbedDivinePower = !ritualMultipliers.isEmpty()
                 && chance > 0.0
                 && (player.getRandom().nextDouble() * 100.0 < chance);
