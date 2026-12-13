@@ -53,10 +53,26 @@ public final class AddonConfig {
     public static final ForgeConfigSpec.BooleanValue SHOW_ADRENALINE_BOSS_BAR;
     public static final ForgeConfigSpec.BooleanValue ADRENALINE_FINAL_FLICKER;
     public static final ForgeConfigSpec.DoubleValue ADRENALINE_EXHAUSTION_SECONDS;
+    public static final ForgeConfigSpec.IntValue ADRENALINE_EXHAUSTION_AMPLIFIER;
     public static final ForgeConfigSpec.BooleanValue ADRENALINE_SECOND_WIND;
     public static final ForgeConfigSpec.BooleanValue ADRENALINE_MOVEMENT_TRAIL;
     public static final ForgeConfigSpec.BooleanValue CLIENT_ADRENALINE_VIGNETTE;
     public static final ForgeConfigSpec.BooleanValue CLIENT_ADRENALINE_CAMERA_FX;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_DIVINE_CLASH;
+    public static final ForgeConfigSpec.DoubleValue DIVINE_CLASH_COOLDOWN_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue COOP_CLASH_COOLDOWN_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue ADRENALINE_FULL_RESTORE;
+    public static final ForgeConfigSpec.DoubleValue DIVINE_CLASH_BOSS_HP_THRESHOLD;
+    public static final ForgeConfigSpec.BooleanValue CLIENT_MINI_HUD_ENABLED;
+    public static final ForgeConfigSpec.BooleanValue CLIENT_MINI_HUD_ALWAYS_SHOW;
+    public static final ForgeConfigSpec.ConfigValue<String> CLIENT_MINI_HUD_CORNER;
+    public static final ForgeConfigSpec.BooleanValue ADRENALINE_FORCE_NATIVE_AURA;
+    public static final ForgeConfigSpec.DoubleValue ADRENALINE_BURNOUT_STAMINA_DRAIN_PERCENT;
+    public static final ForgeConfigSpec.DoubleValue ADRENALINE_BURNOUT_HEALTH_DRAIN_PERCENT;
+    public static final ForgeConfigSpec.DoubleValue ADRENALINE_BURNOUT_ENERGY_DRAIN_PERCENT;
+    public static final ForgeConfigSpec.DoubleValue ADRENALINE_STRIKE_CLASH_BONUS;
+    public static final ForgeConfigSpec.DoubleValue NORMAL_CLASH_SOUND_VOLUME;
+    public static final ForgeConfigSpec.BooleanValue PVP_ENHANCED_CLASH;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -167,6 +183,9 @@ public final class AddonConfig {
                 .comment("Mostrar mensajes en barra de accion durante las transiciones del ritual.")
                 .define("sendChatMessages", true);
 
+        builder.pop();
+        builder.push("adrenaline_mode");
+
         ENABLE_ADRENALINE_MODE = builder
                 .comment("Activar el Modo Adrenalina al alcanzar 100% de Maestria Divina: probabilidad de volver a SSJ God por 1m 30s con una explosion de poder al quedar con poca vida.")
                 .define("enableAdrenalineMode", true);
@@ -176,8 +195,8 @@ public final class AddonConfig {
                 .defineInRange("adrenalineChancePercent", 35.0, 1.0, 100.0);
 
         ADRENALINE_HEALTH_THRESHOLD_PERCENT = builder
-                .comment("Porcentaje de vida restante (1.0 a 95.0) al que puede activarse el Modo Adrenalina al recibir daño con 100% de maestria (por defecto: 55.0%).")
-                .defineInRange("adrenalineHealthThresholdPercent", 55.0, 1.0, 95.0);
+                .comment("Porcentaje de vida restante (1.0 a 95.0) al que puede activarse el Modo Adrenalina al recibir daño con 100% de maestria (por defecto: 25.0%).")
+                .defineInRange("adrenalineHealthThresholdPercent", 25.0, 1.0, 95.0);
 
         ADRENALINE_DURATION_SECONDS = builder
                 .comment("Duracion en segundos del Modo Adrenalina en SSJ God (por defecto: 90.0 = 1 minuto y 30 segundos).")
@@ -217,7 +236,7 @@ public final class AddonConfig {
 
         ADRENALINE_COOLDOWN_SECONDS = builder
                 .comment("Tiempo minimo de espera en segundos antes de poder activar otro Modo Adrenalina (0.0 desactiva el cooldown global).")
-                .defineInRange("adrenalineCooldownSeconds", 120.0, 0.0, 3600.0);
+                .defineInRange("adrenalineCooldownSeconds", 300.0, 0.0, 3600.0);
 
         SHARE_HERO_MUSIC_NEARBY = builder
                 .comment("Compartir la musica 'HERO ~Song of Hope~' con jugadores cercanos en multijugador (e4mc / Essential).")
@@ -251,9 +270,16 @@ public final class AddonConfig {
                 .comment("Parpadeo visual entre SSJ God y estado base durante los ultimos 10 segundos del Modo Adrenalina.")
                 .define("adrenalineFinalFlicker", true);
 
+        builder.pop();
+        builder.push("post_adrenaline_burnout");
+
         ADRENALINE_EXHAUSTION_SECONDS = builder
-                .comment("Segundos de agotamiento leve (Debilidad I y Lentitud I) al terminar el Modo Adrenalina y volver a estado base (0.0 desactiva).")
-                .defineInRange("adrenalineExhaustionSeconds", 5.0, 0.0, 30.0);
+                .comment("Segundos de agotamiento intenso (Debilidad y Lentitud) al terminar el Modo Adrenalina y volver a estado base (por defecto: 180.0s = 3 minutos, 0.0 desactiva).")
+                .defineInRange("adrenalineExhaustionSeconds", 180.0, 0.0, 600.0);
+
+        ADRENALINE_EXHAUSTION_AMPLIFIER = builder
+                .comment("Nivel de intensidad de Debilidad y Lentitud al agotarse la Adrenalina (0 = Nivel I, 1 = Nivel II, 2 = Nivel III por defecto).")
+                .defineInRange("adrenalineExhaustionAmplifier", 2, 0, 4);
 
         ADRENALINE_SECOND_WIND = builder
                 .comment("Si es true, cuando el Modo Adrenalina te salva de un golpe mortal te otorga un breve escudo de absorcion (2 corazones amarillos por 3s) y limpia Veneno/Wither.")
@@ -270,6 +296,72 @@ public final class AddonConfig {
         CLIENT_ADRENALINE_CAMERA_FX = builder
                 .comment("Activar el golpe de camara (temblor leve + pulso de FOV) al despertar el Modo Adrenalina.")
                 .define("clientAdrenalineCameraFx", true);
+
+        builder.pop();
+        builder.push("divine_clash");
+
+        ENABLE_DIVINE_CLASH = builder
+                .comment("Activar el Choque de Poderes (Divine Clash) en PvP, Co-op o golpes criticos pesados contra jefes en Modo Adrenalina.")
+                .define("enableDivineClash", true);
+
+        DIVINE_CLASH_COOLDOWN_SECONDS = builder
+                .comment("Tiempo minimo de espera en segundos entre Choques de Poderes para evitar spam visual.")
+                .defineInRange("divineClashCooldownSeconds", 9.0, 1.0, 120.0);
+
+        COOP_CLASH_COOLDOWN_SECONDS = builder
+                .comment("Tiempo minimo en segundos entre choques cooperativos consecutivos entre aliados (Essential/e4mc) contra un mismo objetivo (por defecto: 5.0s).")
+                .defineInRange("coopClashCooldownSeconds", 5.0, 1.0, 120.0);
+
+        ADRENALINE_FULL_RESTORE = builder
+                .comment("Si es true, al volver a SSJ God mediante Modo Adrenalina se cura toda la vida de DragonMineZ y se recupera toda la energia (Ki) al maximo.")
+                .define("adrenalineFullRestore", true);
+
+        DIVINE_CLASH_BOSS_HP_THRESHOLD = builder
+                .comment("Vida maxima minima de un enemigo para poder provocar un Divine Clash en solitario con un golpe critico en Adrenalina.")
+                .defineInRange("divineClashBossHpThreshold", 80.0, 20.0, 10000.0);
+
+        builder.pop();
+        builder.push("client_ui");
+
+        CLIENT_MINI_HUD_ENABLED = builder
+                .comment("Mostrar un Mini-HUD discreto en una esquina con tu Maestria Divina y el estado/cooldown de la Adrenalina.")
+                .define("clientMiniHudEnabled", true);
+
+        CLIENT_MINI_HUD_ALWAYS_SHOW = builder
+                .comment("Si es true, el Mini-HUD siempre es visible para jugadores Saiyan. Si es false, solo aparece durante Adrenalina.")
+                .define("clientMiniHudAlwaysShow", false);
+
+        CLIENT_MINI_HUD_CORNER = builder
+                .comment("Esquina del Mini-HUD: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT o BOTTOM_RIGHT.")
+                .define("clientMiniHudCorner", "BOTTOM_LEFT");
+
+        ADRENALINE_FORCE_NATIVE_AURA = builder
+                .comment("Mantener encendida el aura 3D nativa de DragonMineZ mientras dura el Modo Adrenalina.")
+                .define("adrenalineForceNativeAura", true);
+
+        ADRENALINE_BURNOUT_STAMINA_DRAIN_PERCENT = builder
+                .comment("Porcentaje de stamina actual que se consume como desgaste al terminar el Modo Adrenalina (0.0 para desactivar).")
+                .defineInRange("adrenalineBurnoutStaminaDrainPercent", 0.35, 0.0, 1.0);
+
+        ADRENALINE_BURNOUT_HEALTH_DRAIN_PERCENT = builder
+                .comment("Porcentaje de vida actual que pierdes al agotarse el Modo Adrenalina y volver a base (por defecto: 0.50 = 50%, nunca te mata directamente).")
+                .defineInRange("adrenalineBurnoutHealthDrainPercent", 0.50, 0.0, 0.95);
+
+        ADRENALINE_BURNOUT_ENERGY_DRAIN_PERCENT = builder
+                .comment("Porcentaje de energia (Ki) actual que pierdes al agotarse el Modo Adrenalina (por defecto: 0.50 = 50%).")
+                .defineInRange("adrenalineBurnoutEnergyDrainPercent", 0.50, 0.0, 1.0);
+
+        ADRENALINE_STRIKE_CLASH_BONUS = builder
+                .comment("Multiplicador de poder en los StrikeClash nativos de DragonMineZ mientras tienes el Modo Adrenalina activo (1.25 = +25% de ventaja).")
+                .defineInRange("adrenalineStrikeClashBonus", 1.25, 1.0, 3.0);
+
+        NORMAL_CLASH_SOUND_VOLUME = builder
+                .comment("Volumen del sonido de impacto en golpes normales de Divine Clash (0.0 para silenciar en combos largos).")
+                .defineInRange("normalClashSoundVolume", 0.90, 0.0, 2.0);
+
+        PVP_ENHANCED_CLASH = builder
+                .comment("Activa efectos e Impact Frame reforzados cuando el Divine Clash ocurre en PvP entre jugadores.")
+                .define("pvpEnhancedClash", true);
 
         builder.pop();
         SPEC = builder.build();

@@ -477,10 +477,16 @@ public final class HybridFormHelper {
     }
 
     private static int parseHex(String hex) {
-        String clean = hex.startsWith("#") ? hex.substring(1) : hex;
+        if (hex == null || hex.isEmpty()) return 0xFF2442;
+        String clean = hex.startsWith("#") ? hex.substring(1).trim() : hex.trim();
         if (clean.length() > 6) {
             clean = clean.substring(clean.length() - 6);
         }
-        return Integer.parseInt(clean, 16);
+        if (clean.isEmpty()) return 0xFF2442;
+        try {
+            return Integer.parseInt(clean, 16) & 0xFFFFFF;
+        } catch (NumberFormatException ignored) {
+            return 0xFF2442;
+        }
     }
 }

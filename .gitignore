@@ -1,6 +1,26 @@
+# Gradle
 .gradle/
 build/
+out/
+
+# IntelliJ IDEA
 .idea/
 *.iml
+*.ipr
+*.iws
+
+# Eclipse / VS Code
+.classpath
+.project
+.settings/
+bin/
+.vscode/
+
+# Minecraft Forge run folder & local jars
 run/
-libs/*.jar
+libs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

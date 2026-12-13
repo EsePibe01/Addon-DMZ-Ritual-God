@@ -126,6 +126,10 @@ public final class AddonCommands {
                                                                 EntityArgument.getPlayer(ctx, "player"),
                                                                 DoubleArgumentType.getDouble(ctx, "seconds")
                                                         )))))
+                                .then(Commands.literal("burnout")
+                                        .executes(ctx -> forceBurnout(ctx.getSource(), ctx.getSource().getPlayerOrException()))
+                                        .then(Commands.argument("player", EntityArgument.player())
+                                                .executes(ctx -> forceBurnout(ctx.getSource(), EntityArgument.getPlayer(ctx, "player")))))
                                 .then(Commands.literal("clear")
                                         .executes(ctx -> clearDivine(ctx.getSource(), ctx.getSource().getPlayerOrException()))
                                         .then(Commands.argument("player", EntityArgument.player())
@@ -173,6 +177,26 @@ public final class AddonCommands {
                 stateComp,
                 readyComp
         ), false);
+        StatsData statusData = StatsProvider.get(StatsCapability.INSTANCE, target).orElse(null);
+        if (statusData != null) {
+            String detail = String.format(
+                    Locale.US,
+                    "§7[DMZ] §fHP: §a%.0f/%.0f §8| §fKi: §b%.0f/%.0f §8| §fRelease: §e%d%% §8| §fUmbral: §c%.0f%% §8| §fFullRestore: %s",
+                    target.getHealth(),
+                    target.getMaxHealth(),
+                    statusData.getResources().getCurrentEnergy(),
+                    statusData.getMaxEnergy(),
+                    statusData.getResources().getPowerRelease(),
+                    AddonConfig.ADRENALINE_HEALTH_THRESHOLD_PERCENT.get(),
+                    AddonConfig.ADRENALINE_FULL_RESTORE.get() ? "§aON" : "§cOFF"
+            );
+            int exhTicks = GodKiRetentionTracker.getAdrenalineExhaustionRemainingTicks(target);
+            if (exhTicks > 0) {
+                detail += " §8| §fAgotamiento: §c" + formatTicks(exhTicks);
+            }
+            String finalDetail = detail;
+            source.sendSuccess(() -> Component.literal(finalDetail), false);
+        }
         return 1;
     }
 
@@ -193,7 +217,11 @@ public final class AddonCommands {
     }
 
     private static int playMusic(CommandSourceStack source, ServerPlayer target) {
-        AddonSounds.playHeroMusic(target);
+        if (source.hasPermission(2)) {
+            AddonSounds.playHeroMusic(target);
+        } else {
+            AddonSounds.playHeroMusicSelf(target);
+        }
         source.sendSuccess(() -> Component.translatable(
                 "command.dmzgodritualmastered.music_play",
                 target.getGameProfile().getName()
@@ -264,7 +292,7 @@ public final class AddonCommands {
         data.getStatus().setGodRitualTicks(flickerTicks);
         NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(target), target);
         source.sendSuccess(
-                () -> Component.literal("Ritual de " + target.getGameProfile().getName() + " ajustado a los últimos " + (flickerTicks / 20) + "s."),
+                () -> Component.translatable("command.dmzgodritualmastered.ritual_adjusted", target.getGameProfile().getName(), (flickerTicks / 20)),
                 true
         );
         return 1;
@@ -285,7 +313,7 @@ public final class AddonCommands {
             return 0;
         }
 
-        Map<String, Double> multipliers = GodKiRetentionTracker.captureRitualMultipliers(data);
+        Map<String, Double> multipliers = GodKiRetentionTracker.captureSsjGodMultipliers(data);
         if (multipliers.isEmpty()) {
             multipliers = new HashMap<>();
             double fallbackVal = AddonConfig.MULTIPLIER_OVERRIDE.get() > 0.0
@@ -335,7 +363,7 @@ public final class AddonCommands {
             source.sendFailure(Component.literal("No se pudo leer StatsData del jugador."));
             return 0;
         }
-        Map<String, Double> multipliers = GodKiRetentionTracker.captureRitualMultipliers(data);
+        Map<String, Double> multipliers = GodKiRetentionTracker.captureSsjGodMultipliers(data);
         if (multipliers.isEmpty()) {
             multipliers = new HashMap<>();
             double fallbackVal = AddonConfig.MULTIPLIER_OVERRIDE.get() > 0.0
@@ -350,7 +378,7 @@ public final class AddonCommands {
         }
         boolean ok = AddonEvents.triggerAdrenalineMode(target, data, multipliers, seconds);
         if (!ok) {
-            source.sendFailure(Component.literal("No se pudo activar el Modo Adrenalina (revisa la configuración del ritual de Dragon Mine Z)."));
+            source.sendFailure(Component.translatable("command.dmzgodritualmastered.adrenaline_failed"));
             return 0;
         }
         String msg = String.format(
@@ -360,6 +388,20 @@ public final class AddonCommands {
                 seconds
         );
         source.sendSuccess(() -> Component.literal(msg), true);
+        return 1;
+    }
+
+    private static int forceBurnout(CommandSourceStack source, ServerPlayer target) {
+        StatsData data = StatsProvider.get(StatsCapability.INSTANCE, target).orElse(null);
+        if (data == null) {
+            source.sendFailure(Component.literal("No se pudo leer StatsData del jugador."));
+            return 0;
+        }
+        AddonEvents.triggerBurnoutNow(target, data);
+        source.sendSuccess(
+                () -> Component.translatable("command.dmzgodritualmastered.burnout_applied", target.getGameProfile().getName()),
+                true
+        );
         return 1;
     }
 

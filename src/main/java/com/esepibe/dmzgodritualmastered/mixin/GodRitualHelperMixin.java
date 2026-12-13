@@ -19,6 +19,15 @@ public abstract class GodRitualHelperMixin {
             return;
         }
         UUID owner = GodKiRetentionTracker.getOwner(data);
+        if (owner == null) {
+            try {
+                var p = data.getPlayer();
+                if (p != null) {
+                    owner = p.getUUID();
+                    GodKiRetentionTracker.bindStatsOwner(data, p);
+                }
+            } catch (Throwable ignored) {}
+        }
         if (owner != null && GodKiRetentionTracker.isFlickering(owner)) {
             cir.setReturnValue(true);
         }

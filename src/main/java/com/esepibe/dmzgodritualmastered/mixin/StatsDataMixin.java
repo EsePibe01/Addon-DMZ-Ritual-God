@@ -17,6 +17,15 @@ public abstract class StatsDataMixin {
         StatsData self = (StatsData) (Object) this;
         UUID owner = GodKiRetentionTracker.getOwner(self);
         if (owner == null) {
+            try {
+                var p = self.getPlayer();
+                if (p != null) {
+                    owner = p.getUUID();
+                    GodKiRetentionTracker.bindStatsOwner(self, p);
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (owner == null) {
             return;
         }
         boolean flickering = GodKiRetentionTracker.isFlickering(owner);

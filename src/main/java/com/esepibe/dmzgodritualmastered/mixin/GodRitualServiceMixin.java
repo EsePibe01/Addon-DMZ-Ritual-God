@@ -8,7 +8,12 @@ import com.dragonminez.common.init.MainSounds;
 import com.dragonminez.common.network.NetworkHandler;
 import com.dragonminez.common.network.S2C.StatsSyncS2C;
 import com.dragonminez.common.stats.StatsData;
+import com.dragonminez.common.stats.StatsCapability;
+import com.dragonminez.common.stats.StatsProvider;
 import com.dragonminez.common.stats.character.Cooldowns;
+import com.dragonminez.common.stats.character.Status;
+import com.esepibe.dmzgodritualmastered.event.DmzParticleHelper;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import com.dragonminez.common.util.GodRitualHelper;
 import com.dragonminez.server.events.players.GodRitualService;
 import com.esepibe.dmzgodritualmastered.config.AddonConfig;
@@ -17,6 +22,7 @@ import com.esepibe.dmzgodritualmastered.data.HybridFormHelper;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -30,6 +36,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import javax.annotation.Nullable;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -40,6 +47,53 @@ public abstract class GodRitualServiceMixin {
             new DustParticleOptions(new Vector3f(1.0f, 0.85f, 0.23f), 0.95f);
     private static final DustParticleOptions CRIMSON_KI_SPARK =
             new DustParticleOptions(new Vector3f(0.92f, 0.22f, 0.30f), 0.90f);
+
+    @Inject(method = "evaluate", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void dmzRitualMastered$onEvaluate(MinecraftServer server, ServerPlayer recipient, CallbackInfo ci) {
+        if (recipient == null) return;
+        int exhTicks = GodKiRetentionTracker.getAdrenalineExhaustionRemainingTicks(recipient);
+        if (exhTicks > 0) {
+            int remSec = (exhTicks + 19) / 20;
+            recipient.displayClientMessage(
+                    Component.translatable("message.dmzgodritualmastered.ritual_blocked_exhausted", (remSec / 60) + ":" + String.format(Locale.ROOT, "%02d", remSec % 60)),
+                    true
+            );
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "complete", at = @At("HEAD"), remap = false)
+    private static void dmzRitualMastered$onComplete(
+            MinecraftServer server,
+            @Coerce Object ritual,
+            ServerPlayer recipient,
+            StatsData data,
+            GeneralServerConfig.GodRitualConfig cfg,
+            CallbackInfo ci
+    ) {
+        if (server == null || recipient == null || !AddonConfig.ENABLE_DIVINE_MASTERY.get()) return;
+        UUID recipientId = recipient.getUUID();
+        double bonus = Math.max(1.0, AddonConfig.MASTERY_GAIN_ON_DAMAGED_PERCENT.get() * 0.5);
+        String bonusText = String.format(Locale.ROOT, "%.1f", bonus);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player == null || player == recipient || player.level() != recipient.level()) continue;
+            StatsData donorData = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
+            if (donorData == null) continue;
+            Status st = donorData.getStatus();
+            if (st.getGodRitualRole() == Status.GOD_RITUAL_DONOR && recipientId.equals(st.getGodRitualAnchor())) {
+                GodKiRetentionTracker.addDivineMasteryAmount(player, bonus);
+                if (AddonConfig.SUBTLE_PARTICLES.get() && player.level() instanceof ServerLevel sl) {
+                    DmzParticleHelper.spawnDivine(sl, player.getX(), player.getY() + 1.0, player.getZ(), 10, 0.4, 0.5, 0.4, 1.0, 0.85, 0.25);
+                }
+                if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
+                    player.displayClientMessage(
+                            Component.translatable("message.dmzgodritualmastered.ritual_donor_bonus", bonusText),
+                            true
+                    );
+                }
+            }
+        }
+    }
 
     @Inject(method = "endForm", at = @At("HEAD"), cancellable = true, remap = false)
     private static void dmzRitualMastered$onEndForm(
@@ -71,9 +125,15 @@ public abstract class GodRitualServiceMixin {
         }
 
         GodKiRetentionTracker.FlickerState state = GodKiRetentionTracker.getFlickerState(playerId);
-        Map<String, Double> ritualMultipliers = (state != null && !state.cachedRitualMultipliers.isEmpty())
-                ? state.cachedRitualMultipliers
-                : GodKiRetentionTracker.captureRitualMultipliers(data);
+        Map<String, Double> ritualMultipliers;
+        if (state != null && !state.cachedRitualMultipliers.isEmpty()) {
+            ritualMultipliers = state.cachedRitualMultipliers;
+        } else {
+            ritualMultipliers = GodKiRetentionTracker.captureSsjGodMultipliers(data);
+            if (ritualMultipliers.isEmpty()) {
+                ritualMultipliers = GodKiRetentionTracker.captureRitualMultipliers(data);
+            }
+        }
 
         GodKiRetentionTracker.clearFlicker(playerId);
         ci.cancel();
@@ -84,14 +144,9 @@ public abstract class GodRitualServiceMixin {
                 && (player.getRandom().nextDouble() * 100.0 < chance);
 
         int transitionTicks = (int) Math.round(AddonConfig.EYE_FADE_DURATION_SECONDS.get() * 20.0);
-        String initialMasteredForm;
-        if (transitionTicks > 0) {
-            GodKiRetentionTracker.startEyeFade(playerId, transitionTicks, absorbedDivinePower);
-            initialMasteredForm = HybridFormHelper.eyeFadeFormName(0, absorbedDivinePower);
-        } else {
-            GodKiRetentionTracker.clearEyeFade(playerId);
-            initialMasteredForm = HybridFormHelper.settledFormName(absorbedDivinePower);
-        }
+        String initialMasteredForm = transitionTicks > 0
+                ? HybridFormHelper.eyeFadeFormName(0, absorbedDivinePower)
+                : HybridFormHelper.settledFormName(absorbedDivinePower);
 
         var character = data.getCharacter();
         if (!character.getFormsUsedBefore().getFormGroup(targetGroup).contains(baseTargetForm)) {
@@ -122,6 +177,11 @@ public abstract class GodRitualServiceMixin {
         if (absorbedDivinePower) {
             int divineDurationTicks = Math.max(20, (int) Math.round(AddonConfig.DIVINE_POWER_DURATION_MINUTES.get() * 1200.0));
             GodKiRetentionTracker.activateServer(player, ritualMultipliers, divineDurationTicks);
+            if (transitionTicks > 0) {
+                GodKiRetentionTracker.startEyeFade(playerId, transitionTicks, true);
+            } else {
+                GodKiRetentionTracker.clearEyeFade(playerId);
+            }
             if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
                 player.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.absorbed"), true);
             }
@@ -129,6 +189,8 @@ public abstract class GodRitualServiceMixin {
             GodKiRetentionTracker.clearServer(player);
             if (transitionTicks > 0) {
                 GodKiRetentionTracker.startEyeFade(playerId, transitionTicks, false);
+            } else {
+                GodKiRetentionTracker.clearEyeFade(playerId);
             }
             if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
                 player.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.reverted_mastered"), true);

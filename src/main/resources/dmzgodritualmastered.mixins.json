@@ -8,7 +8,10 @@
     "FormConfigMixin",
     "GodRitualHelperMixin",
     "GodRitualServiceMixin",
-    "StatsDataMixin"
+    "StatsDataMixin",
+    "StrikeClashMixin",
+    "CharacterAuraMixin",
+    "TransformationsHelperMixin"
   ],
   "client": [],
   "injectors": {

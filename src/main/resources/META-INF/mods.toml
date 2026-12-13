@@ -8,9 +8,9 @@ version="${mod_version}"
 displayName="${mod_name}"
 authors="EsePibe01"
 displayURL="https://github.com/EsePibe01/Addon-DMZ-Ritual-God"
-logoFile="assets/dmzgodritualmastered/textures/mob_effect/divine_power.png"
+logoFile="logo.png"
 description='''
-Addon para Dragon Mine Z (1.20.1 Forge): transicion organica del ritual SSJ God a SSJ Dominado con absorcion de Ki Divino, Maestria Divina sincronizada, Modo Adrenalina con explosion de poder, musica tematica, logros bilingues y comandos /dmzgod.
+Addon para DragonMineZ (1.20.1 Forge): absorcion de Ki Divino tras el Ritual SSJ Dios, Maestria Divina, despertar en Modo Adrenalina al 25% de vida con curacion completa de DragonMineZ y Ki al maximo, Choque Divino Cooperativo (Essential / e4mc) y comandos /dmzgod.
 '''
 
 [[dependencies.dmzgodritualmastered]]

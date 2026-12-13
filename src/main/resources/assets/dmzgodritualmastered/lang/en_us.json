@@ -37,5 +37,18 @@
   "advancement.dmzgodritualmastered.survived_lethal.desc": "Survive a lethal blow by awakening Adrenaline Mode at 100% Divine Mastery.",
   "advancement.dmzgodritualmastered.max_extension.title": "Divine Battle Rush",
   "advancement.dmzgodritualmastered.max_extension.desc": "Reach the maximum Adrenaline time extension by defeating enemies in combat.",
-  "command.dmzgodritualmastered.stats": "[God's Crimson Radiance] %s | Absorptions: %s | Adrenaline: %s | Lethal Saves: %s | Adrenaline Kills: %s"
+  "command.dmzgodritualmastered.stats": "[God's Crimson Radiance] %s | Absorptions: %s | Adrenaline: %s | Lethal Saves: %s | Adrenaline Kills: %s",
+  "message.dmzgodritualmastered.divine_clash": "DIVINE CLASH! The shockwave shakes the battlefield!",
+  "hud.dmzgodritualmastered.mastery": "Divine Mastery: %s%%",
+  "hud.dmzgodritualmastered.adrenaline_active": "Adrenaline: %s",
+  "hud.dmzgodritualmastered.adrenaline_cd": "Adrenaline CD: %s",
+  "hud.dmzgodritualmastered.adrenaline_ready": "Adrenaline: READY",
+  "hud.dmzgodritualmastered.adrenaline_locked": "Adrenaline: 100% req.",
+  "hud.dmzgodritualmastered.adrenaline_exhausted": "Exhausted: %s",
+  "message.dmzgodritualmastered.ritual_blocked_exhausted": "§cYour body is exhausted after Adrenaline (%s).",
+  "message.dmzgodritualmastered.ritual_donor_bonus": "§6Your Ki helped complete the Super Saiyan God Ritual! (+%s%% Divine Mastery)",
+  "command.dmzgodritualmastered.ritual_adjusted": "Ritual for %s adjusted to the last %ss.",
+  "command.dmzgodritualmastered.adrenaline_failed": "Could not activate Adrenaline Mode (check DragonMineZ ritual config).",
+  "command.dmzgodritualmastered.burnout_applied": "Post-Adrenaline burnout applied to %s.",
+  "command.dmzgodritualmastered.vignette_toggled": "§6[DMZ God] §fAdrenaline Vignette: %s"
 }

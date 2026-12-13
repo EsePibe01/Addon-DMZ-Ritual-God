@@ -5,7 +5,7 @@ plugins {
     id 'org.spongepowered.mixin' version '0.7.+'
 }
 
-version = '1.4.0'
+version = '1.5.8'
 group = 'com.esepibe.dmzgodritualmastered'
 
 base {
@@ -61,7 +61,28 @@ dependencies {
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
+tasks.register('validateResources') {
+    doLast {
+        def slurper = new groovy.json.JsonSlurper()
+        fileTree('src/main/resources').matching { include '**/*.json' }.each { File f ->
+            slurper.parse(f)
+        }
+        def langDir = file('src/main/resources/assets/dmzgodritualmastered/lang')
+        def enFile = new File(langDir, 'en_us.json')
+        if (enFile.exists()) {
+            def baseKeys = slurper.parse(enFile).keySet()
+            langDir.listFiles()?.findAll { it.name.endsWith('.json') }?.each { File lf ->
+                def keys = slurper.parse(lf).keySet()
+                if (keys != baseKeys) {
+                    throw new GradleException("Language key mismatch in ${lf.name}: missing=${baseKeys - keys}, extra=${keys - baseKeys}")
+                }
+            }
+        }
+    }
+}
+
 tasks.named('processResources', ProcessResources).configure {
+    dependsOn 'validateResources'
     var replaceProperties = [
             minecraft_version   : '1.20.1',
             forge_version       : '47.3.0',

@@ -11,7 +11,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import java.util.Optional;
 
 public final class AddonNetwork {
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "3";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(DmzGodRitualMasteredMod.MOD_ID, "main"),
             () -> PROTOCOL_VERSION,
@@ -38,13 +38,23 @@ public final class AddonNetwork {
                 AdrenalineBurstS2C::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT)
         );
+        CHANNEL.registerMessage(
+                2,
+                SyncHudStateS2C.class,
+                SyncHudStateS2C::encode,
+                SyncHudStateS2C::decode,
+                SyncHudStateS2C::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
     }
 
     public static void sendToPlayer(ServerPlayer player, Object msg) {
+        if (player == null || player.connection == null || msg == null) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
     }
 
     public static void sendToPlayerAndTracking(ServerPlayer player, Object msg) {
+        if (player == null || player.connection == null || msg == null) return;
         CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), msg);
     }
 }

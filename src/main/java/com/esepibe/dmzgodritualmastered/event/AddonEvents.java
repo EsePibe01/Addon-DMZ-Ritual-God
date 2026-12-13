@@ -3,12 +3,15 @@ package com.esepibe.dmzgodritualmastered.event;
 import com.dragonminez.common.config.ConfigManager;
 import com.dragonminez.common.config.FormConfig;
 import com.dragonminez.common.config.GeneralServerConfig;
+import com.dragonminez.common.init.MainEffects;
 import com.dragonminez.common.init.MainSounds;
 import com.dragonminez.common.network.NetworkHandler;
 import com.dragonminez.common.network.S2C.StatsSyncS2C;
 import com.dragonminez.common.stats.StatsCapability;
 import com.dragonminez.common.stats.StatsData;
 import com.dragonminez.common.stats.StatsProvider;
+import com.dragonminez.common.stats.character.Resources;
+import com.dragonminez.server.events.players.StatsEvents;
 import com.dragonminez.common.util.GodRitualHelper;
 import com.dragonminez.common.util.TransformationsHelper;
 import com.esepibe.dmzgodritualmastered.DmzGodRitualMasteredMod;
@@ -45,6 +48,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Vector3f;
 
+import java.util.Map;
 import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = DmzGodRitualMasteredMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -54,6 +58,7 @@ public final class AddonEvents {
             new DustParticleOptions(new Vector3f(1.0f, 0.85f, 0.23f), 0.95f);
     private static final DustParticleOptions CHEST_RED_FLAME =
             new DustParticleOptions(new Vector3f(0.92f, 0.22f, 0.30f), 0.90f);
+    private static final Map<UUID, Long> NEAR_MISS_PULSE_MS = new java.util.concurrent.ConcurrentHashMap<>();
 
     private AddonEvents() {}
 
@@ -70,19 +75,66 @@ public final class AddonEvents {
         if (data == null) return;
 
         GodKiRetentionTracker.bindStatsOwner(data, event.player);
+        if (event.player instanceof ServerPlayer sp) {
+            GodKiRetentionTracker.bindStatsOwner(data, sp);
+        }
 
         if (!(event.player instanceof ServerPlayer serverPlayer)) return;
         UUID playerId = serverPlayer.getUUID();
+        if (serverPlayer.tickCount % 5 == 0) {
+            GodKiRetentionTracker.syncHud(serverPlayer);
+        }
 
-        // 0. Modo Adrenalina (SSJ God por 1 minuto al limite de tus fuerzas)
+        if (serverPlayer.tickCount % 20 == 0 && serverPlayer.isAlive() && !serverPlayer.isCreative()) {
+            int remExhTicks = GodKiRetentionTracker.getAdrenalineExhaustionRemainingTicks(serverPlayer);
+            if (remExhTicks > 0) {
+                int exhAmp = Math.max(0, AddonConfig.ADRENALINE_EXHAUSTION_AMPLIFIER.get());
+                if (!serverPlayer.hasEffect(MobEffects.WEAKNESS)) {
+                    serverPlayer.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, remExhTicks, exhAmp, false, false, true));
+                }
+                if (!serverPlayer.hasEffect(MobEffects.MOVEMENT_SLOWDOWN)) {
+                    serverPlayer.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, remExhTicks, exhAmp, false, false, true));
+                }
+                if (data.getResources() != null && data.getResources().getPowerRelease() > 50) {
+                    data.getResources().setPowerRelease(50);
+                    NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(serverPlayer), serverPlayer);
+                }
+                if (AddonConfig.SUBTLE_PARTICLES.get()
+                        && serverPlayer.tickCount % 60 == 0
+                        && serverPlayer.level() instanceof ServerLevel exhLevel) {
+                    exhLevel.sendParticles(
+                            ParticleTypes.CLOUD,
+                            serverPlayer.getX(),
+                            serverPlayer.getY() + 1.0,
+                            serverPlayer.getZ(),
+                            2,
+                            0.25,
+                            0.35,
+                            0.25,
+                            0.01
+                    );
+                }
+            }
+        }
+
+        // 0. Modo Adrenalina (SSJ God por 1m 30s al limite de tus fuerzas)
         GodKiRetentionTracker.AdrenalineState adrenalineState = GodKiRetentionTracker.getAdrenalineState(playerId);
         if (adrenalineState != null) {
-            if (!serverPlayer.isAlive() || (!data.getCharacter().hasActiveForm() && !adrenalineState.flickerShowingBase)) {
+            if (!serverPlayer.isAlive()) {
                 GodKiRetentionTracker.clearAdrenaline(serverPlayer);
                 AddonSounds.stopHeroMusicNearby(serverPlayer);
+            } else if (!adrenalineState.flickerShowingBase && !GodRitualHelper.isActiveForm(data)) {
+                finishAdrenalineWithBurnout(serverPlayer, data, adrenalineState);
+                return;
             } else {
                 adrenalineState.remainingTicks--;
                 GodKiRetentionTracker.updateAdrenalineBossBar(serverPlayer, adrenalineState);
+                if (adrenalineState.remainingTicks <= 200 && adrenalineState.remainingTicks > 0) {
+                    int beatInterval = adrenalineState.remainingTicks <= 80 ? 12 : 20;
+                    if (adrenalineState.remainingTicks % beatInterval == 0) {
+                        serverPlayer.playNotifySound(SoundEvents.WARDEN_HEARTBEAT, SoundSource.PLAYERS, 0.36f, adrenalineState.remainingTicks <= 80 ? 1.15f : 0.95f);
+                    }
+                }
                 if (AddonConfig.ADRENALINE_FINAL_FLICKER.get()
                         && adrenalineState.remainingTicks > 0
                         && adrenalineState.remainingTicks <= 200
@@ -132,44 +184,7 @@ public final class AddonEvents {
                     spawnAdrenalineTrail(serverPlayer);
                 }
                 if (adrenalineState.remainingTicks <= 0) {
-                    GodKiRetentionTracker.clearAdrenaline(serverPlayer);
-                    AddonSounds.stopHeroMusicNearby(serverPlayer);
-                    if (AddonConfig.SUBTLE_PARTICLES.get()) {
-                        spawnAdrenalineEndBurst(serverPlayer);
-                    }
-                    adrenalineState.flickerShowingBase = false;
-                    applyFormVisual(serverPlayer, data, "", "");
-                    double exhSec = AddonConfig.ADRENALINE_EXHAUSTION_SECONDS.get();
-                    if (exhSec > 0.0) {
-                        int exhTicks = Math.max(20, (int) Math.round(exhSec * 20.0));
-                        serverPlayer.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, exhTicks, 0, false, false, true));
-                        serverPlayer.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, exhTicks, 0, false, false, true));
-                    }
-                    if (AddonConfig.DIVINE_EXPIRE_SOUND.get()) {
-                        serverPlayer.level().playSound(
-                                null,
-                                serverPlayer.getX(),
-                                serverPlayer.getY(),
-                                serverPlayer.getZ(),
-                                MainSounds.INSTA_FORM_OFF.get(),
-                                SoundSource.PLAYERS,
-                                0.28f,
-                                0.85f
-                        );
-                        serverPlayer.level().playSound(
-                                null,
-                                serverPlayer.getX(),
-                                serverPlayer.getY(),
-                                serverPlayer.getZ(),
-                                SoundEvents.FIRE_EXTINGUISH,
-                                SoundSource.PLAYERS,
-                                0.22f,
-                                1.2f
-                        );
-                    }
-                    if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
-                        serverPlayer.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.adrenaline_ended"), true);
-                    }
+                    finishAdrenalineWithBurnout(serverPlayer, data, adrenalineState);
                 }
                 return;
             }
@@ -327,6 +342,9 @@ public final class AddonEvents {
             boolean isFlickerForm = HybridFormHelper.isFlickerForm(data.getCharacter().getActiveForm());
             if (!data.getCharacter().hasActiveForm() || (!isRitualGroup && !isFlickerForm) || ticksLeft <= 0) {
                 GodKiRetentionTracker.clearFlicker(playerId);
+                if (data.getCharacter().hasActiveForm() && isFlickerForm) {
+                    applyFormVisual(serverPlayer, data, cfg.getGroupName(), cfg.getFormName());
+                }
                 return;
             }
         } else if (!GodRitualHelper.isActiveForm(data)) {
@@ -384,6 +402,101 @@ public final class AddonEvents {
         state.stepTicksRemaining--;
     }
 
+    public static void triggerBurnoutNow(ServerPlayer serverPlayer, StatsData data) {
+        if (serverPlayer == null || data == null) return;
+        GodKiRetentionTracker.AdrenalineState current = GodKiRetentionTracker.getAdrenalineState(serverPlayer.getUUID());
+        finishAdrenalineWithBurnout(serverPlayer, data, current);
+    }
+
+    private static void finishAdrenalineWithBurnout(ServerPlayer serverPlayer, StatsData data, GodKiRetentionTracker.AdrenalineState adrenalineState) {
+        if (serverPlayer == null || data == null) return;
+        if (adrenalineState != null) {
+            adrenalineState.flickerShowingBase = false;
+        }
+        GodKiRetentionTracker.clearAdrenaline(serverPlayer);
+        GodKiRetentionTracker.startAdrenalineCooldown(serverPlayer, AddonConfig.ADRENALINE_COOLDOWN_SECONDS.get());
+        AddonSounds.stopHeroMusicNearby(serverPlayer);
+        if (AddonConfig.ADRENALINE_FORCE_NATIVE_AURA.get()) {
+            data.getStatus().setAuraActive(false);
+        }
+        serverPlayer.removeEffect(MainEffects.TRANSFORMED.get());
+        applyFormVisual(serverPlayer, data, "", "");
+
+        if (!serverPlayer.isCreative()) {
+            double hpDrainPct = AddonConfig.ADRENALINE_BURNOUT_HEALTH_DRAIN_PERCENT.get();
+            if (hpDrainPct > 0.0) {
+                float curHp = serverPlayer.getHealth();
+                float targetHp = Math.max(1.0f, curHp * (float) (1.0 - hpDrainPct));
+                if (targetHp < curHp) {
+                    serverPlayer.setHealth(targetHp);
+                }
+            }
+            double eneDrainPct = AddonConfig.ADRENALINE_BURNOUT_ENERGY_DRAIN_PERCENT.get();
+            if (eneDrainPct > 0.0) {
+                float curEne = data.getResources().getCurrentEnergy();
+                float drainEne = (float) (curEne * eneDrainPct);
+                if (drainEne > 0.0f) {
+                    data.getResources().removeEnergy(drainEne, false);
+                }
+            }
+            if (data.getResources().getPowerRelease() > 50) {
+                data.getResources().setPowerRelease(50);
+            }
+            double drainPct = AddonConfig.ADRENALINE_BURNOUT_STAMINA_DRAIN_PERCENT.get();
+            if (drainPct > 0.0) {
+                float curStm = data.getResources().getCurrentStamina();
+                float drain = (float) (curStm * drainPct);
+                if (drain > 0.0f) {
+                    data.getResources().removeStamina(drain);
+                }
+            }
+            NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(serverPlayer), serverPlayer);
+        }
+
+        GodKiRetentionTracker.syncHud(serverPlayer);
+        serverPlayer.level().playSound(null, serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+                SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 0.75f, 0.72f);
+        serverPlayer.level().playSound(null, serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+                SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.55f, 0.85f);
+        if (AddonConfig.SUBTLE_PARTICLES.get()) {
+            spawnAdrenalineEndBurst(serverPlayer);
+        }
+        AddonNetwork.sendToPlayer(serverPlayer, new AdrenalineBurstS2C(12, 10));
+        double exhSec = AddonConfig.ADRENALINE_EXHAUSTION_SECONDS.get();
+        if (exhSec > 0.0) {
+            GodKiRetentionTracker.startAdrenalineExhaustion(serverPlayer, exhSec);
+            int exhTicks = Math.max(20, (int) Math.round(exhSec * 20.0));
+            int exhAmp = Math.max(0, AddonConfig.ADRENALINE_EXHAUSTION_AMPLIFIER.get());
+            serverPlayer.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, exhTicks, exhAmp, false, false, true));
+            serverPlayer.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, exhTicks, exhAmp, false, false, true));
+        }
+        if (AddonConfig.DIVINE_EXPIRE_SOUND.get()) {
+            serverPlayer.level().playSound(
+                    null,
+                    serverPlayer.getX(),
+                    serverPlayer.getY(),
+                    serverPlayer.getZ(),
+                    MainSounds.INSTA_FORM_OFF.get(),
+                    SoundSource.PLAYERS,
+                    0.28f,
+                    0.85f
+            );
+            serverPlayer.level().playSound(
+                    null,
+                    serverPlayer.getX(),
+                    serverPlayer.getY(),
+                    serverPlayer.getZ(),
+                    SoundEvents.FIRE_EXTINGUISH,
+                    SoundSource.PLAYERS,
+                    0.22f,
+                    1.2f
+            );
+        }
+        if (AddonConfig.SEND_CHAT_MESSAGES.get()) {
+            serverPlayer.sendSystemMessage(Component.translatable("message.dmzgodritualmastered.adrenaline_ended"), true);
+        }
+    }
+
     private static void spawnChestFireBurst(ServerPlayer player) {
         if (!(player.level() instanceof ServerLevel serverLevel)) return;
         Vec3 look = player.getLookAngle();
@@ -406,11 +519,11 @@ public final class AddonEvents {
     private static void spawnAmbientDivineEmbers(ServerPlayer player) {
         if (!(player.level() instanceof ServerLevel serverLevel)) return;
         double x = player.getX();
-        double y = player.getY() + 0.72;
+        double y = player.getY() + 0.80;
         double z = player.getZ();
 
-        serverLevel.sendParticles(CHEST_GOLD_FLAME, x, y, z, 2, 0.36, 0.34, 0.36, 0.008);
-        serverLevel.sendParticles(CHEST_RED_FLAME, x, y + 0.08, z, 1, 0.32, 0.30, 0.32, 0.008);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y, z, 2, 0.42, 0.48, 0.42, 1.0, 0.82, 0.22);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y + 0.1, z, 1, 0.38, 0.42, 0.38, 0.96, 0.18, 0.28);
     }
 
     private static void spawnAdrenalineEndBurst(ServerPlayer player) {
@@ -418,9 +531,9 @@ public final class AddonEvents {
         double x = player.getX();
         double y = player.getY() + 1.05;
         double z = player.getZ();
-        serverLevel.sendParticles(CHEST_RED_FLAME, x, y, z, 14, 0.45, 0.50, 0.45, 0.04);
-        serverLevel.sendParticles(CHEST_GOLD_FLAME, x, y, z, 10, 0.40, 0.45, 0.40, 0.03);
-        serverLevel.sendParticles(ParticleTypes.SMOKE, x, y, z, 8, 0.35, 0.40, 0.35, 0.02);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y, z, 12, 0.45, 0.55, 0.45, 0.96, 0.16, 0.28);
+        DmzParticleHelper.spawnSparks(serverLevel, x, y, z, 8, 0.40, 0.45, 0.40, 1.0, 0.85, 0.23);
+        serverLevel.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, x, y, z, 10, 0.35, 0.45, 0.35, 0.02);
     }
 
     private static void spawnAdrenalineTrail(ServerPlayer player) {
@@ -428,28 +541,43 @@ public final class AddonEvents {
         double x = player.getX();
         double y = player.getY() + 0.85;
         double z = player.getZ();
-        serverLevel.sendParticles(CHEST_RED_FLAME, x, y, z, 2, 0.18, 0.25, 0.18, 0.01);
-        serverLevel.sendParticles(CHEST_GOLD_FLAME, x, y, z, 1, 0.15, 0.20, 0.15, 0.01);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y, z, 2, 0.24, 0.32, 0.24, 0.96, 0.16, 0.26);
+        DmzParticleHelper.spawnSparks(serverLevel, x, y, z, 1, 0.20, 0.25, 0.20, 1.0, 0.84, 0.24);
     }
 
     private static void spawnAdrenalineEmbers(ServerPlayer player) {
         if (!(player.level() instanceof ServerLevel serverLevel)) return;
         double x = player.getX();
-        double y = player.getY() + 0.78;
+        double y = player.getY() + 0.85;
         double z = player.getZ();
 
-        serverLevel.sendParticles(CHEST_RED_FLAME, x, y, z, 3, 0.38, 0.36, 0.38, 0.015);
-        serverLevel.sendParticles(ParticleTypes.FLAME, x, y + 0.1, z, 1, 0.30, 0.28, 0.30, 0.01);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y, z, 3, 0.45, 0.55, 0.45, 0.96, 0.14, 0.25);
+        DmzParticleHelper.spawnDivine(serverLevel, x, y + 0.1, z, 1, 0.38, 0.48, 0.38, 1.0, 0.82, 0.22);
+        if (serverLevel.random.nextInt(3) == 0) {
+            DmzParticleHelper.spawnLightning(serverLevel, x, y + 0.15, z, 1, 0.45, 0.55, 0.45, 0.08);
+        }
     }
 
     public static boolean triggerAdrenalineMode(ServerPlayer player, StatsData data, java.util.Map<String, Double> multipliers, double durationSeconds) {
         GeneralServerConfig.GodRitualConfig cfg = GodRitualHelper.config();
-        if (cfg == null || player == null || data == null) return false;
+        if (cfg == null || player == null || data == null || data.getStatus().isFused()) return false;
+
+        Map<String, Double> resolvedMultipliers = (multipliers != null && !multipliers.isEmpty())
+                ? multipliers
+                : GodKiRetentionTracker.captureSsjGodMultipliers(data);
 
         int durationTicks = Math.max(20, (int) Math.round(durationSeconds * 20.0));
-        GodKiRetentionTracker.startAdrenaline(player, multipliers, durationTicks);
-        GodKiRetentionTracker.startAdrenalineCooldown(player, AddonConfig.ADRENALINE_COOLDOWN_SECONDS.get());
+        GodKiRetentionTracker.startAdrenaline(player, resolvedMultipliers, durationTicks);
+        if (AddonConfig.ADRENALINE_FORCE_NATIVE_AURA.get()) {
+            data.getStatus().setAuraActive(true);
+        }
+        if (!player.hasEffect(MainEffects.TRANSFORMED.get())) {
+            player.addEffect(new MobEffectInstance(MainEffects.TRANSFORMED.get(), -1, 0, false, false, true));
+        }
         applyFormVisual(player, data, cfg.getGroupName(), cfg.getFormName());
+        if (AddonConfig.ADRENALINE_FULL_RESTORE.get()) {
+            restoreFullDmzHealthAndEnergy(player, data);
+        }
 
         // Explosion de poder estilo Goku vs Bills al despertar el SSJ God
         player.level().playSound(
@@ -501,19 +629,20 @@ public final class AddonEvents {
                 serverLevel.sendParticles(ParticleTypes.FLAME, px + dx * 1.1, py, pz + dz * 1.1, 1, dx * 0.25, 0.08, dz * 0.25, 0.12);
             }
 
-            // Pilar vertical de ki divino carmesi
+            // Pilar vertical de ki divino carmesi + rayos nativos DMZ
             for (int h = 0; h < 6; h++) {
                 double hy = player.getY() + 0.35 + (h * 0.55);
-                serverLevel.sendParticles(CHEST_RED_FLAME, px, hy, pz, 10, 0.55, 0.25, 0.55, 0.03);
-                serverLevel.sendParticles(ParticleTypes.FLAME, px, hy, pz, 6, 0.45, 0.20, 0.45, 0.06);
+                DmzParticleHelper.spawnDivine(serverLevel, px, hy, pz, 8, 0.55, 0.25, 0.55, 0.96, 0.14, 0.26);
+                DmzParticleHelper.spawnSparks(serverLevel, px, hy, pz, 5, 0.48, 0.22, 0.48, 1.0, 0.84, 0.22);
             }
-            serverLevel.sendParticles(ParticleTypes.END_ROD, px, py + 0.5, pz, 20, 0.70, 1.10, 0.70, 0.09);
+            DmzParticleHelper.spawnLightning(serverLevel, px, py + 0.4, pz, 10, 0.75, 1.10, 0.75, 0.16);
         }
         // Onda expansiva con empuje radial (sin romper bloques ni empujar mascotas/aliados)
         double kbRadius = AddonConfig.ADRENALINE_KNOCKBACK_RADIUS.get();
         double kbStrength = AddonConfig.ADRENALINE_KNOCKBACK_STRENGTH.get();
         if (kbRadius > 0.0 && kbStrength > 0.0) {
             AABB box = player.getBoundingBox().inflate(kbRadius);
+            int pushedCount = 0;
             for (LivingEntity entity : player.level().getEntitiesOfClass(LivingEntity.class, box, e -> e != player && e.isAlive())) {
                 if (entity.isAlliedTo(player)) continue;
                 if (entity instanceof TamableAnimal tamable && tamable.isOwnedBy(player)) continue;
@@ -524,6 +653,7 @@ public final class AddonEvents {
                     double scale = (1.0 - (dist / kbRadius) * 0.45) * kbStrength;
                     entity.push((dx / dist) * scale, 0.35 * Math.min(1.5, kbStrength), (dz / dist) * scale);
                     entity.hurtMarked = true;
+                    if (++pushedCount >= 24) break;
                 }
             }
         }
@@ -542,6 +672,15 @@ public final class AddonEvents {
         }
 
         AddonNetwork.sendToPlayer(player, new AdrenalineBurstS2C(18, 16));
+        if (player.level() instanceof ServerLevel burstLevel) {
+            double shareRadius = Math.max(8.0, AddonConfig.HERO_MUSIC_SHARE_RADIUS.get());
+            double shareRadiusSq = shareRadius * shareRadius;
+            for (ServerPlayer nearby : burstLevel.players()) {
+                if (nearby != player && nearby.distanceToSqr(player) <= shareRadiusSq) {
+                    AddonNetwork.sendToPlayer(nearby, new AdrenalineBurstS2C(10, 8));
+                }
+            }
+        }
         if (AddonConfig.PLAY_HERO_MUSIC_ON_ADRENALINE.get()) {
             AddonSounds.playHeroMusic(player);
         }
@@ -568,8 +707,8 @@ public final class AddonEvents {
         boolean reachedSsjPeak = false;
 
         if (state.waveIndex == 0) {
-            nextGroup = stage == 0 ? cfg.getGroupName() : targetGroup;
-            nextForm = HybridFormHelper.flickerGodFormName(cfg.getFormName(), stage);
+            nextGroup = cfg.getGroupName();
+            nextForm = cfg.getFormName();
         } else if (state.waveIndex == ssjPeakIndex) {
             nextGroup = targetGroup;
             nextForm = HybridFormHelper.flickerSsjFormName(stage);
@@ -625,10 +764,18 @@ public final class AddonEvents {
     private static void applyFormVisual(ServerPlayer player, StatsData data, String group, String form) {
         float[] resourceSnapshot = data.snapshotMultiplierResources();
         data.getCharacter().clearPreviousFormRecord();
-        data.getCharacter().setActiveForm(group, form);
+        boolean clearingToBase = (group == null || group.isEmpty() || form == null || form.isEmpty());
+        if (clearingToBase) {
+            data.getCharacter().clearActiveForm();
+        } else {
+            data.getCharacter().setActiveForm(group, form);
+        }
         data.restoreMultiplierGains(player, resourceSnapshot);
+        if (clearingToBase && player.getHealth() > player.getMaxHealth()) {
+            player.setHealth(player.getMaxHealth());
+        }
 
-        if (!HybridFormHelper.isFlickerForm(form) && !HybridFormHelper.isDivineOutlineFadeForm(form)) {
+        if (clearingToBase || (!HybridFormHelper.isFlickerForm(form) && !HybridFormHelper.isDivineOutlineFadeForm(form))) {
             player.refreshDimensions();
         }
         NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(player), player);
@@ -637,16 +784,27 @@ public final class AddonEvents {
     @SubscribeEvent
     public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            StatsData loginData = StatsProvider.get(StatsCapability.INSTANCE, serverPlayer).orElse(null);
+            if (loginData != null) {
+                GodKiRetentionTracker.bindStatsOwner(loginData, serverPlayer);
+            }
             GodKiRetentionTracker.syncDivineMasteryOnLogin(serverPlayer);
             GodKiRetentionTracker.AdrenalineState restoredAdrenaline = GodKiRetentionTracker.loadAdrenalineFromNbt(serverPlayer);
             if (restoredAdrenaline != null) {
                 StatsData data = StatsProvider.get(StatsCapability.INSTANCE, serverPlayer).orElse(null);
                 GeneralServerConfig.GodRitualConfig cfg = GodRitualHelper.config();
-                if (data != null && cfg != null && data.getCharacter().hasActiveForm()) {
+                if (data != null && cfg != null && serverPlayer.isAlive()) {
+                    if (AddonConfig.ADRENALINE_FORCE_NATIVE_AURA.get()) {
+                        data.getStatus().setAuraActive(true);
+                    }
+                    if (!serverPlayer.hasEffect(MainEffects.TRANSFORMED.get())) {
+                        serverPlayer.addEffect(new MobEffectInstance(MainEffects.TRANSFORMED.get(), -1, 0, false, false, true));
+                    }
                     applyFormVisual(serverPlayer, data, cfg.getGroupName(), cfg.getFormName());
                 } else {
                     GodKiRetentionTracker.clearAdrenaline(serverPlayer);
                 }
+                GodKiRetentionTracker.syncHud(serverPlayer);
                 return;
             }
             GodKiRetentionTracker.RetainedDivineState restored = GodKiRetentionTracker.loadFromNbt(serverPlayer);
@@ -674,34 +832,91 @@ public final class AddonEvents {
                     GodKiRetentionTracker.clearServer(serverPlayer);
                 }
             }
+            if (!serverPlayer.isCreative() && serverPlayer.isAlive()) {
+                int remExhTicks = GodKiRetentionTracker.getAdrenalineExhaustionRemainingTicks(serverPlayer);
+                if (remExhTicks > 0) {
+                    int exhAmp = Math.max(0, AddonConfig.ADRENALINE_EXHAUSTION_AMPLIFIER.get());
+                    serverPlayer.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, remExhTicks, exhAmp, false, false, true));
+                    serverPlayer.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, remExhTicks, exhAmp, false, false, true));
+                }
+            }
+            GodKiRetentionTracker.syncHud(serverPlayer);
         }
     }
 
     @SubscribeEvent
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            NEAR_MISS_PULSE_MS.remove(serverPlayer.getUUID());
+            AddonSounds.stopHeroMusicNearby(serverPlayer);
             GodKiRetentionTracker.unloadPlayer(serverPlayer);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            StatsData dimData = StatsProvider.get(StatsCapability.INSTANCE, serverPlayer).orElse(null);
+            if (dimData != null) {
+                GodKiRetentionTracker.bindStatsOwner(dimData, serverPlayer);
+            }
+            GodKiRetentionTracker.reapplyOnClone(serverPlayer);
+            GodKiRetentionTracker.syncHud(serverPlayer);
         }
     }
 
     @SubscribeEvent
     public static void onPlayerClone(PlayerEvent.Clone event) {
         if (event.getOriginal() instanceof ServerPlayer oldPlayer && event.getEntity() instanceof ServerPlayer newPlayer) {
+            StatsData newData = StatsProvider.get(StatsCapability.INSTANCE, newPlayer).orElse(null);
+            if (newData != null) {
+                GodKiRetentionTracker.bindStatsOwner(newData, newPlayer);
+            }
+            GodKiRetentionTracker.copyAdrenalineCooldown(oldPlayer, newPlayer);
             if (!event.isWasDeath() || AddonConfig.KEEP_MASTERY_ON_DEATH.get()) {
                 double mastery = GodKiRetentionTracker.getDivineMastery(oldPlayer);
                 if (mastery > 0.0) {
                     GodKiRetentionTracker.setDivineMastery(newPlayer, mastery);
                 }
             }
-            if (!event.isWasDeath()) {
+            if (event.isWasDeath()) {
+                GodKiRetentionTracker.clearPlayerStates(newPlayer);
+                GodKiRetentionTracker.clearAdrenalineExhaustion(newPlayer);
+                GodKiRetentionTracker.syncHud(newPlayer);
+            } else {
+                GodKiRetentionTracker.copyAdrenalineExhaustion(oldPlayer, newPlayer);
                 GodKiRetentionTracker.reapplyOnClone(newPlayer);
+                GodKiRetentionTracker.syncHud(newPlayer);
             }
         }
+    }
+
+    private static void restoreFullDmzHealthAndEnergy(ServerPlayer player, StatsData data) {
+        if (player == null || data == null) return;
+        StatsEvents.applyHealthBonus(player);
+        float maxHp = Math.max(player.getMaxHealth(), data.getMaxHealth());
+        player.setHealth(maxHp);
+
+        Resources resources = data.getResources();
+        if (resources != null) {
+            resources.setCurrentEnergy(data.getMaxEnergy());
+            resources.setCurrentStamina(data.getMaxStamina());
+            resources.setCurrentPoise(data.getMaxPoise());
+            int maxRelease = data.getMaxPowerRelease();
+            if (resources.getPowerRelease() < maxRelease) {
+                resources.setPowerRelease(maxRelease);
+            }
+        }
+        NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(player), player);
     }
 
     @SubscribeEvent
     public static void onStartTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer target) {
+            StatsData tData = StatsProvider.get(StatsCapability.INSTANCE, target).orElse(null);
+            if (tData != null) {
+                GodKiRetentionTracker.bindStatsOwner(tData, target);
+            }
             GodKiRetentionTracker.syncStateToViewer(target, viewer);
         }
     }
@@ -723,9 +938,13 @@ public final class AddonEvents {
 
                 GodKiRetentionTracker.RetainedDivineState divineState = GodKiRetentionTracker.getRetainedDivineState(victim.getUUID());
                 boolean combatOk = !AddonConfig.ADRENALINE_REQUIRE_COMBAT_DAMAGE.get()
-                        || (event.getSource() != null && event.getSource().getEntity() instanceof LivingEntity attacker && attacker != victim);
+                        || (event.getSource() != null
+                        && event.getSource().getEntity() instanceof LivingEntity attacker
+                        && attacker != victim
+                        && !isTrainingDummy(attacker));
 
                 if (combatOk
+                        && !data.getStatus().isFused()
                         && AddonConfig.ENABLE_ADRENALINE_MODE.get()
                         && divineState != null
                         && !divineState.adrenalineUsed
@@ -739,7 +958,9 @@ public final class AddonEvents {
                         double chance = AddonConfig.ADRENALINE_CHANCE_PERCENT.get();
                         double roll = victim.getRandom().nextDouble() * 100.0;
                         if (roll < chance) {
-                            if (lethalSaveEligible) {
+                            if (AddonConfig.ADRENALINE_FULL_RESTORE.get()) {
+                                event.setCanceled(true);
+                            } else if (lethalSaveEligible) {
                                 float savedHp = Math.min(victim.getMaxHealth(), (float) AddonConfig.ADRENALINE_SAVED_HEALTH.get().doubleValue());
                                 if (victim.getHealth() <= savedHp) {
                                     event.setCanceled(true);
@@ -747,36 +968,87 @@ public final class AddonEvents {
                                 } else {
                                     event.setAmount(victim.getHealth() - savedHp);
                                 }
+                            }
+                            if (lethalSaveEligible) {
+                                victim.clearFire();
+                                victim.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 80, 0, false, false, false));
                                 if (AddonConfig.ADRENALINE_SECOND_WIND.get()) {
                                     victim.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 60, 0, false, false, true));
                                     victim.removeEffect(MobEffects.POISON);
                                     victim.removeEffect(MobEffects.WITHER);
                                 }
                                 GodKiRetentionTracker.recordLethalSave(victim);
+                                DivineClashHelper.triggerImpactFrame(victim, 0.85f, 0.08f, 3, true);
                                 AdvancementHelper.grant(victim, AdvancementHelper.SURVIVED_LETHAL_ADRENALINE);
                             }
                             divineState.adrenalineUsed = true;
+                            GodKiRetentionTracker.syncNbtTimer(victim, divineState);
                             triggerAdrenalineMode(victim, data, divineState.multipliers, AddonConfig.ADRENALINE_DURATION_SECONDS.get());
+                        } else if (lowHpEligible && AddonConfig.SUBTLE_PARTICLES.get()) {
+                            spawnAdrenalineNearMissPulse(victim);
                         }
                     }
                 }
             }
         }
 
-        // 1.5. Chispas carmesi/doradas al conectar golpes criticos en Modo Adrenalina
+        // 1.3. Registrar golpes de jefes/mobs al jugador para choques de contraataque (Better Combat)
+        if (event.getEntity() instanceof ServerPlayer hurtPlayer
+                && event.getSource() != null
+                && event.getSource().getEntity() instanceof LivingEntity mobAttacker
+                && mobAttacker != hurtPlayer) {
+            DivineClashHelper.recordEntityHitPlayer(mobAttacker, hurtPlayer);
+        }
+
+        // 1.4. Choque de Poderes (Divine Clash) en PvP, Co-op o criticos pesados contra jefes
+        if (event.getSource() != null
+                && event.getSource().getEntity() instanceof ServerPlayer clashAttacker
+                && clashAttacker != event.getEntity()) {
+            boolean isCritHit = clashAttacker.fallDistance > 0.0f
+                    && !clashAttacker.onGround()
+                    && !clashAttacker.onClimbable()
+                    && !clashAttacker.isInWater()
+                    && !clashAttacker.isPassenger()
+                    && !clashAttacker.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
+            DivineClashHelper.tryTriggerClash(clashAttacker, event.getEntity(), isCritHit);
+        }
+
+        // 1.5. Chispas carmesi/doradas al conectar golpes criticos en SSJ Dios / Adrenalina / SSJ Mastered con Poder Divino
+        StatsData critGodData = (event.getSource() != null && event.getSource().getEntity() instanceof ServerPlayer spCrit)
+                ? StatsProvider.get(StatsCapability.INSTANCE, spCrit).orElse(null)
+                : null;
+        boolean godFormCrit = false;
+        if (critGodData != null && critGodData.getCharacter().hasActiveForm()) {
+            if (GodRitualHelper.isActiveForm(critGodData)) {
+                godFormCrit = true;
+            } else {
+                String g = critGodData.getCharacter().getActiveFormGroup();
+                String f = critGodData.getCharacter().getActiveForm();
+                String tg = AddonConfig.TARGET_FORM_GROUP.get();
+                String tf = AddonConfig.TARGET_FORM_NAME.get();
+                boolean mastered = g != null && f != null && g.equalsIgnoreCase(tg)
+                        && (f.equalsIgnoreCase(tf) || f.equalsIgnoreCase(HybridFormHelper.MASTERED_DIVINE_OUTLINE)
+                        || f.startsWith(HybridFormHelper.EYE_FADE_PLAIN_PREFIX)
+                        || f.startsWith(HybridFormHelper.EYE_FADE_DIVINE_PREFIX)
+                        || f.startsWith(HybridFormHelper.DIVINE_OUTLINE_FADE_PREFIX));
+                godFormCrit = mastered && GodKiRetentionTracker.hasAbsorbedGodKi(critGodData.getPlayer().getUUID());
+            }
+        }
         if (AddonConfig.SUBTLE_PARTICLES.get()
                 && event.getSource() != null
                 && event.getSource().getEntity() instanceof ServerPlayer adrAttacker
                 && adrAttacker != event.getEntity()
-                && GodKiRetentionTracker.isAdrenalineActive(adrAttacker.getUUID())
+                && (GodKiRetentionTracker.isAdrenalineActive(adrAttacker.getUUID()) || godFormCrit)
                 && adrAttacker.fallDistance > 0.0f
                 && !adrAttacker.onGround()
                 && !adrAttacker.onClimbable()
                 && !adrAttacker.isInWater()
                 && event.getEntity().level() instanceof ServerLevel hitLevel) {
             LivingEntity target = event.getEntity();
-            hitLevel.sendParticles(CHEST_RED_FLAME, target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ(), 8, 0.25, 0.25, 0.25, 0.04);
-            hitLevel.sendParticles(CHEST_GOLD_FLAME, target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ(), 6, 0.20, 0.20, 0.20, 0.03);
+            double ty = target.getY() + target.getBbHeight() * 0.55;
+            DmzParticleHelper.spawnSparks(hitLevel, target.getX(), ty, target.getZ(), 8, 0.28, 0.28, 0.28, 0.96, 0.16, 0.28);
+            DmzParticleHelper.spawnSparks(hitLevel, target.getX(), ty, target.getZ(), 5, 0.22, 0.22, 0.22, 1.0, 0.85, 0.24);
+            DmzParticleHelper.spawnLightning(hitLevel, target.getX(), ty, target.getZ(), 2, 0.25, 0.25, 0.25, 0.12);
         }
 
         // 2. Maestria al golpear a un objetivo con Poder Divino Absorbido activo
@@ -797,12 +1069,32 @@ public final class AddonEvents {
     @SubscribeEvent
     public static void onPlayerDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer serverPlayer) {
+            boolean hadAdrOnDeath = GodKiRetentionTracker.isAdrenalineActive(serverPlayer.getUUID());
             GodKiRetentionTracker.clearServer(serverPlayer);
+            GodKiRetentionTracker.clearAdrenalineExhaustion(serverPlayer);
+            if (hadAdrOnDeath) {
+                GodKiRetentionTracker.startAdrenalineCooldown(serverPlayer, AddonConfig.ADRENALINE_COOLDOWN_SECONDS.get());
+            }
+            GodKiRetentionTracker.syncHud(serverPlayer);
             AddonSounds.stopHeroMusicNearby(serverPlayer);
-            return;
         }
-        if (event.getSource() != null
-                && event.getSource().getEntity() instanceof ServerPlayer killer
+
+        ServerPlayer killer = null;
+        if (event.getSource() != null) {
+            if (event.getSource().getEntity() instanceof ServerPlayer sp) {
+                killer = sp;
+            } else if (event.getSource().getDirectEntity() instanceof ServerPlayer sp) {
+                killer = sp;
+            }
+        }
+        if (killer == null && event.getEntity().getKillCredit() instanceof ServerPlayer sp) {
+            killer = sp;
+        }
+        if (killer == null && event.getEntity().getLastHurtByMob() instanceof ServerPlayer sp) {
+            killer = sp;
+        }
+
+        if (killer != null
                 && killer != event.getEntity()
                 && GodKiRetentionTracker.isAdrenalineActive(killer.getUUID())) {
             GodKiRetentionTracker.recordAdrenalineKill(killer);
@@ -819,8 +1111,33 @@ public final class AddonEvents {
     }
 
     @SubscribeEvent
+    public static void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) {
+            DivineClashHelper.tickShockwaves();
+        }
+    }
+
+    @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         GodKiRetentionTracker.clearAll();
+        DivineClashHelper.clearAll();
+        AddonSounds.clearAll();
         HybridFormHelper.clearCache();
+        NEAR_MISS_PULSE_MS.clear();
+    }
+
+    private static void spawnAdrenalineNearMissPulse(ServerPlayer player) {
+        if (player == null || !(player.level() instanceof ServerLevel serverLevel)) return;
+        long now = System.currentTimeMillis();
+        Long last = NEAR_MISS_PULSE_MS.get(player.getUUID());
+        if (last != null && (now - last) < 3000L) return;
+        NEAR_MISS_PULSE_MS.put(player.getUUID(), now);
+        DmzParticleHelper.spawnDivine(serverLevel, player.getX(), player.getY() + 1.0, player.getZ(), 6, 0.45, 0.55, 0.45, 0.96, 0.14, 0.26);
+    }
+
+    private static boolean isTrainingDummy(LivingEntity entity) {
+        if (entity == null) return false;
+        String cls = entity.getClass().getName();
+        return cls.contains("TargetDummy") || cls.contains("PunchMachineEntity");
     }
 }

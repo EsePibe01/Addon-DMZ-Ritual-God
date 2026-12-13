@@ -37,5 +37,18 @@
   "advancement.dmzgodritualmastered.survived_lethal.desc": "Sobrevive a un golpe mortal despertando el Modo Adrenalina con 100% de Maestría Divina.",
   "advancement.dmzgodritualmastered.max_extension.title": "Sed de Combate Divino",
   "advancement.dmzgodritualmastered.max_extension.desc": "Alcanza el máximo de extensión de tiempo de Adrenalina derrotando enemigos en combate.",
-  "command.dmzgodritualmastered.stats": "[God's Crimson Radiance] %s | Absorciones: %s | Adrenalinas: %s | Salvadas letales: %s | Bajas en Adrenalina: %s"
+  "command.dmzgodritualmastered.stats": "[God's Crimson Radiance] %s | Absorciones: %s | Adrenalinas: %s | Salvadas letales: %s | Bajas en Adrenalina: %s",
+  "message.dmzgodritualmastered.divine_clash": "¡CHOQUE DIVINO! ¡La onda expansiva sacude el campo de batalla!",
+  "hud.dmzgodritualmastered.mastery": "Maestría Divina: %s%%",
+  "hud.dmzgodritualmastered.adrenaline_active": "Adrenalina: %s",
+  "hud.dmzgodritualmastered.adrenaline_cd": "Adrenalina CD: %s",
+  "hud.dmzgodritualmastered.adrenaline_ready": "Adrenalina: LISTA",
+  "hud.dmzgodritualmastered.adrenaline_locked": "Adrenalina: req. 100%",
+  "hud.dmzgodritualmastered.adrenaline_exhausted": "Fatiga: %s",
+  "message.dmzgodritualmastered.ritual_blocked_exhausted": "§cTu cuerpo está agotado tras la Adrenalina (%s).",
+  "message.dmzgodritualmastered.ritual_donor_bonus": "§6¡Tu Ki ayudó a completar el Ritual del Super Saiyajin Dios! (+%s%% Maestría Divina)",
+  "command.dmzgodritualmastered.ritual_adjusted": "Ritual de %s ajustado a los últimos %ss.",
+  "command.dmzgodritualmastered.adrenaline_failed": "No se pudo activar el Modo Adrenalina (revisa la configuración del ritual de Dragon Mine Z).",
+  "command.dmzgodritualmastered.burnout_applied": "Agotamiento post-Adrenalina aplicado a %s.",
+  "command.dmzgodritualmastered.vignette_toggled": "§6[DMZ God] §fViñeta de Adrenalina: %s"
 }

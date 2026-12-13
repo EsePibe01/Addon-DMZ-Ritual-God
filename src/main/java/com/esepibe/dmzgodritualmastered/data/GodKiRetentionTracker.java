@@ -9,6 +9,7 @@ import com.esepibe.dmzgodritualmastered.config.AddonConfig;
 import com.esepibe.dmzgodritualmastered.effect.AddonEffects;
 import com.esepibe.dmzgodritualmastered.network.AddonNetwork;
 import com.esepibe.dmzgodritualmastered.network.SyncAbsorbedGodKiS2C;
+import com.esepibe.dmzgodritualmastered.network.SyncHudStateS2C;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -39,6 +40,7 @@ public final class GodKiRetentionTracker {
     private static final String NBT_DIVINE_MASTERY = "dmz_divine_mastery_percent";
     private static final String NBT_ADRENALINE_ROOT = "dmz_adrenaline_mode";
     private static final String NBT_ADRENALINE_COOLDOWN_UNTIL = "dmz_adrenaline_cooldown_until";
+    private static final String NBT_ADRENALINE_EXHAUSTION_UNTIL = "dmz_adrenaline_exhaustion_until";
     private static final String NBT_STAT_ABSORPTIONS = "dmz_stat_absorptions";
     private static final String NBT_STAT_ADRENALINE_TRIGGERS = "dmz_stat_adrenaline_triggers";
     private static final String NBT_STAT_LETHAL_SAVES = "dmz_stat_lethal_saves";
@@ -76,7 +78,7 @@ public final class GodKiRetentionTracker {
         public FlickerState(Map<String, Double> cachedRitualMultipliers, String godGroup, String godForm) {
             this.cachedRitualMultipliers = cachedRitualMultipliers;
             this.waveIndex = 0;
-            this.stepTicksRemaining = 0; // Inicia el primer descenso suave apenas entran los ultimos 30s
+            this.stepTicksRemaining = 24; // Breve retencion inicial en SSJ God (~1.2s) antes del primer descenso suave
             this.settlingDown = false;
             this.currentGroup = godGroup;
             this.currentForm = godForm;
@@ -117,6 +119,7 @@ public final class GodKiRetentionTracker {
     private static final Map<UUID, RetainedDivineState> ACTIVE_DIVINE = new ConcurrentHashMap<>();
     private static final Map<UUID, AdrenalineState> ACTIVE_ADRENALINE = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> ADRENALINE_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> ADRENALINE_EXHAUSTION_UNTIL = new ConcurrentHashMap<>();
     private static final Map<UUID, ServerBossEvent> ADRENALINE_BOSS_BARS = new ConcurrentHashMap<>();
     private static final Map<UUID, FlickerState> FLICKER_STATES = new ConcurrentHashMap<>();
     private static final Map<UUID, EyeFadeState> EYE_FADE_STATES = new ConcurrentHashMap<>();
@@ -161,7 +164,13 @@ public final class GodKiRetentionTracker {
     ) {
         return FLICKER_STATES.computeIfAbsent(
                 playerId,
-                id -> new FlickerState(captureRitualMultipliers(data), godGroup, godForm)
+                id -> {
+                    Map<String, Double> mults = captureSsjGodMultipliers(data);
+                    if (mults.isEmpty()) {
+                        mults = captureRitualMultipliers(data);
+                    }
+                    return new FlickerState(mults, godGroup, godForm);
+                }
         );
     }
 
@@ -204,6 +213,82 @@ public final class GodKiRetentionTracker {
         return map;
     }
 
+    public static Map<String, Double> captureSsjGodMultipliers(StatsData data) {
+        Map<String, Double> map = new HashMap<>();
+        if (data == null) return map;
+        double override = AddonConfig.MULTIPLIER_OVERRIDE.get();
+        if (override > 0.0) {
+            for (String stat : TRACKED_STATS) {
+                map.put(stat, override);
+            }
+            return map;
+        }
+        com.dragonminez.common.config.GeneralServerConfig.GodRitualConfig ritualCfg =
+                com.dragonminez.common.util.GodRitualHelper.config();
+        String godGroup = ritualCfg != null ? ritualCfg.getGroupName() : "godritual";
+        String godForm = ritualCfg != null ? ritualCfg.getFormName() : "supersaiyangodritual";
+        var character = data.getCharacter();
+        if (character != null && godGroup != null && godForm != null && !godGroup.isEmpty() && !godForm.isEmpty()) {
+            String prevGroup = character.getActiveFormGroup();
+            String prevForm = character.getActiveForm();
+            boolean hadPrev = character.hasActiveForm();
+            try {
+                character.setActiveForm(godGroup, godForm);
+                for (String stat : TRACKED_STATS) {
+                    double val = data.getFormMultiplier(stat);
+                    if (val > 1.0) {
+                        map.put(stat, val);
+                    }
+                }
+            } finally {
+                if (hadPrev) {
+                    character.setActiveForm(prevGroup, prevForm);
+                } else {
+                    character.clearActiveForm();
+                }
+            }
+        }
+        if (map.isEmpty()) {
+            try {
+                com.dragonminez.common.config.FormConfig groupCfg =
+                        com.dragonminez.common.config.ConfigManager.getFormGroup(
+                                com.dragonminez.common.util.GodRitualHelper.RACE, godGroup);
+                if (groupCfg != null) {
+                    com.dragonminez.common.config.FormConfig.FormData formData = groupCfg.getForm(godForm);
+                    if (formData != null) {
+                        for (String stat : TRACKED_STATS) {
+                            double val = readFormDataMultiplier(formData, stat);
+                            if (val > 1.0) {
+                                map.put(stat, val);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (map.isEmpty()) {
+            map.putAll(captureRitualMultipliers(data));
+        }
+        return map;
+    }
+
+    private static double readFormDataMultiplier(Object formData, String stat) {
+        if (formData == null || stat == null) return 1.0;
+        String getter = "get" + stat.substring(0, 1).toUpperCase(Locale.ROOT) + stat.substring(1).toLowerCase(Locale.ROOT) + "Multiplier";
+        for (String methodName : new String[]{getter, "getMultiplier"}) {
+            try {
+                Method m = methodName.equals("getMultiplier")
+                        ? formData.getClass().getMethod(methodName, String.class)
+                        : formData.getClass().getMethod(methodName);
+                Object res = methodName.equals("getMultiplier") ? m.invoke(formData, stat) : m.invoke(formData);
+                if (res instanceof Number num) {
+                    return num.doubleValue();
+                }
+            } catch (Throwable ignored) {}
+        }
+        return 1.0;
+    }
+
     public static void activateServer(ServerPlayer player, Map<String, Double> multipliers, int durationTicks) {
         if (player == null || multipliers == null || multipliers.isEmpty() || durationTicks <= 0) return;
         Map<String, Double> copy = new HashMap<>(multipliers);
@@ -213,6 +298,7 @@ public final class GodKiRetentionTracker {
         applyDivineStatusIcon(player, durationTicks);
         AdvancementHelper.grant(player, AdvancementHelper.ABSORBED_DIVINE_POWER);
         incrementStat(player, NBT_STAT_ABSORPTIONS);
+        syncHud(player);
         AddonNetwork.sendToPlayerAndTracking(player, new SyncAbsorbedGodKiS2C(player.getUUID(), copy));
     }
 
@@ -260,6 +346,14 @@ public final class GodKiRetentionTracker {
         }
     }
 
+    public static void clearClientStates() {
+        ACTIVE_DIVINE.clear();
+        ACTIVE_ADRENALINE.clear();
+        FLICKER_STATES.clear();
+        EYE_FADE_STATES.clear();
+        STATS_OWNER_CACHE.clear();
+    }
+
     @Nullable
     public static RetainedDivineState loadFromNbt(ServerPlayer player) {
         if (player == null) return null;
@@ -286,6 +380,7 @@ public final class GodKiRetentionTracker {
         if (!restored.isEmpty()) {
             int configuredFullTicks = Math.max(20, (int) Math.round(AddonConfig.DIVINE_POWER_DURATION_MINUTES.get() * 1200.0));
             RetainedDivineState state = new RetainedDivineState(restored, Math.max(configuredFullTicks, ticksLeft), ticksLeft);
+            state.adrenalineUsed = root.getBoolean("adrenaline_used");
             ACTIVE_DIVINE.put(player.getUUID(), state);
             applyDivineStatusIcon(player, ticksLeft);
             AddonNetwork.sendToPlayerAndTracking(player, new SyncAbsorbedGodKiS2C(player.getUUID(), restored));
@@ -297,6 +392,7 @@ public final class GodKiRetentionTracker {
     private static void saveToNbt(ServerPlayer player, RetainedDivineState state) {
         CompoundTag root = new CompoundTag();
         root.putInt(NBT_TICKS_LEFT, state.remainingTicks);
+        root.putBoolean("adrenaline_used", state.adrenalineUsed);
         CompoundTag statsTag = new CompoundTag();
         for (Map.Entry<String, Double> entry : state.multipliers.entrySet()) {
             statsTag.putDouble(entry.getKey(), entry.getValue());
@@ -364,6 +460,7 @@ public final class GodKiRetentionTracker {
         double clamped = Math.max(0.0, Math.min(100.0, percent));
         player.getPersistentData().putDouble(NBT_DIVINE_MASTERY, clamped);
         writeDmzNativeMastery(player, clamped);
+        syncHud(player);
         if (clamped >= 100.0) {
             AdvancementHelper.grant(player, AdvancementHelper.DIVINE_MASTERY_100);
         }
@@ -500,33 +597,32 @@ public final class GodKiRetentionTracker {
 
     private static double readDmzNativeMastery(ServerPlayer player) {
         StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
-        List<Object> targets = getDmzMasteryTargets(data);
-        if (targets.isEmpty()) return 0.0;
+        if (data == null || data.getCharacter() == null) return 0.0;
 
         String group = AddonConfig.TARGET_FORM_GROUP.get();
         String form = HybridFormHelper.MASTERED_DIVINE_OUTLINE;
-
-        for (Object target : targets) {
-            Method m = findCachedReadMethod(target.getClass());
-            if (m != null) {
-                try {
-                    Object val = m.invoke(target, group, form);
-                    if (val instanceof Number num) {
-                        return Math.max(0.0, Math.min(100.0, num.doubleValue()));
-                    }
-                } catch (Throwable ignored) {}
-            }
-        }
-        return 0.0;
+        double val = data.getCharacter().getFormMasteries().getMastery(group, form);
+        return Math.max(0.0, Math.min(100.0, val));
     }
 
     private static void writeDmzNativeMastery(ServerPlayer player, double percent) {
         StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
-        List<Object> targets = getDmzMasteryTargets(data);
-        if (targets.isEmpty()) return;
+        if (data == null || data.getCharacter() == null) return;
 
         String group = AddonConfig.TARGET_FORM_GROUP.get();
         String form = HybridFormHelper.MASTERED_DIVINE_OUTLINE;
+        double currentNative = data.getCharacter().getFormMasteries().getMastery(group, form);
+        if (percent >= currentNative) {
+            double delta = percent - currentNative;
+            if (delta > 0.0001) {
+                data.getCharacter().getFormMasteries().addMastery(group, form, delta, 100.0);
+                NetworkHandler.sendToTrackingEntityAndSelf(new StatsSyncS2C(player), player);
+            }
+            return;
+        }
+
+        List<Object> targets = getDmzMasteryTargets(data);
+        if (targets.isEmpty()) return;
 
         for (Object target : targets) {
             Method m = findCachedWriteMethod(target.getClass(), "set", CACHED_SET_METHOD);
@@ -608,12 +704,19 @@ public final class GodKiRetentionTracker {
 
     public static long getAdrenalineCooldownUntil(ServerPlayer player) {
         if (player == null) return 0L;
+        long now = System.currentTimeMillis();
         Long mem = ADRENALINE_COOLDOWN_UNTIL.get(player.getUUID());
-        if (mem != null) return mem;
+        if (mem != null) {
+            if (mem > now) return mem;
+            ADRENALINE_COOLDOWN_UNTIL.remove(player.getUUID());
+        }
         long nbtVal = player.getPersistentData().getLong(NBT_ADRENALINE_COOLDOWN_UNTIL);
-        if (nbtVal > System.currentTimeMillis()) {
+        if (nbtVal > now) {
             ADRENALINE_COOLDOWN_UNTIL.put(player.getUUID(), nbtVal);
             return nbtVal;
+        }
+        if (nbtVal > 0L) {
+            player.getPersistentData().remove(NBT_ADRENALINE_COOLDOWN_UNTIL);
         }
         return 0L;
     }
@@ -632,18 +735,79 @@ public final class GodKiRetentionTracker {
         long until = System.currentTimeMillis() + Math.round(cooldownSeconds * 1000.0);
         ADRENALINE_COOLDOWN_UNTIL.put(player.getUUID(), until);
         player.getPersistentData().putLong(NBT_ADRENALINE_COOLDOWN_UNTIL, until);
+        syncHud(player);
+    }
+
+    public static void copyAdrenalineCooldown(ServerPlayer oldPlayer, ServerPlayer newPlayer) {
+        if (oldPlayer == null || newPlayer == null) return;
+        long until = getAdrenalineCooldownUntil(oldPlayer);
+        if (until > System.currentTimeMillis()) {
+            ADRENALINE_COOLDOWN_UNTIL.put(newPlayer.getUUID(), until);
+            newPlayer.getPersistentData().putLong(NBT_ADRENALINE_COOLDOWN_UNTIL, until);
+        }
+    }
+
+    public static void copyAdrenalineExhaustion(ServerPlayer oldPlayer, ServerPlayer newPlayer) {
+        if (oldPlayer == null || newPlayer == null) return;
+        int remTicks = getAdrenalineExhaustionRemainingTicks(oldPlayer);
+        if (remTicks > 0) {
+            long until = System.currentTimeMillis() + (remTicks * 50L);
+            ADRENALINE_EXHAUSTION_UNTIL.put(newPlayer.getUUID(), until);
+            newPlayer.getPersistentData().putLong(NBT_ADRENALINE_EXHAUSTION_UNTIL, until);
+        }
     }
 
     public static void clearAdrenalineCooldown(ServerPlayer player) {
         if (player == null) return;
         ADRENALINE_COOLDOWN_UNTIL.remove(player.getUUID());
         player.getPersistentData().remove(NBT_ADRENALINE_COOLDOWN_UNTIL);
+        clearAdrenalineExhaustion(player);
+        syncHud(player);
+    }
+
+    public static void startAdrenalineExhaustion(ServerPlayer player, double seconds) {
+        if (player == null) return;
+        if (seconds <= 0.0) {
+            clearAdrenalineExhaustion(player);
+            return;
+        }
+        long until = System.currentTimeMillis() + Math.round(seconds * 1000.0);
+        ADRENALINE_EXHAUSTION_UNTIL.put(player.getUUID(), until);
+        player.getPersistentData().putLong(NBT_ADRENALINE_EXHAUSTION_UNTIL, until);
+    }
+
+    public static int getAdrenalineExhaustionRemainingTicks(ServerPlayer player) {
+        if (player == null) return 0;
+        Long mem = ADRENALINE_EXHAUSTION_UNTIL.get(player.getUUID());
+        long nbtVal = player.getPersistentData().getLong(NBT_ADRENALINE_EXHAUSTION_UNTIL);
+        long until = Math.max(mem != null ? mem : 0L, nbtVal);
+        if (until > 0L && (mem == null || until > mem)) {
+            ADRENALINE_EXHAUSTION_UNTIL.put(player.getUUID(), until);
+        }
+        long remMs = until - System.currentTimeMillis();
+        if (remMs <= 0L) {
+            ADRENALINE_EXHAUSTION_UNTIL.remove(player.getUUID());
+            if (nbtVal > 0L) {
+                player.getPersistentData().remove(NBT_ADRENALINE_EXHAUSTION_UNTIL);
+            }
+            return 0;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, (remMs + 49L) / 50L);
+    }
+
+    public static void clearAdrenalineExhaustion(ServerPlayer player) {
+        if (player == null) return;
+        ADRENALINE_EXHAUSTION_UNTIL.remove(player.getUUID());
+        player.getPersistentData().remove(NBT_ADRENALINE_EXHAUSTION_UNTIL);
+        player.removeEffect(net.minecraft.world.effect.MobEffects.WEAKNESS);
+        player.removeEffect(net.minecraft.world.effect.MobEffects.MOVEMENT_SLOWDOWN);
     }
 
     public static void updateAdrenalineBossBar(ServerPlayer player, @Nullable AdrenalineState state) {
         if (player == null) return;
         if (state == null || !AddonConfig.SHOW_ADRENALINE_BOSS_BAR.get()) {
             removeAdrenalineBossBar(player.getUUID());
+        syncHud(player);
             return;
         }
         ServerBossEvent bar = ADRENALINE_BOSS_BARS.computeIfAbsent(player.getUUID(), id ->
@@ -685,6 +849,7 @@ public final class GodKiRetentionTracker {
         applyAdrenalineStatusIcon(player, state.remainingTicks);
         updateAdrenalineBossBar(player, state);
         saveAdrenalineToNbt(player, state);
+        syncHud(player);
         if (state.extendedTicks >= maxExtTicks) {
             AdvancementHelper.grant(player, AdvancementHelper.ADRENALINE_MAX_EXTENSION);
         }
@@ -702,6 +867,7 @@ public final class GodKiRetentionTracker {
 
     public static void startAdrenaline(ServerPlayer player, Map<String, Double> multipliers, int durationTicks) {
         if (player == null || durationTicks <= 0) return;
+        clearAdrenalineExhaustion(player);
         Map<String, Double> copy = multipliers != null ? new HashMap<>(multipliers) : new HashMap<>();
         ACTIVE_ADRENALINE.put(player.getUUID(), new AdrenalineState(copy, durationTicks));
 
@@ -716,6 +882,7 @@ public final class GodKiRetentionTracker {
         updateAdrenalineBossBar(player, ACTIVE_ADRENALINE.get(player.getUUID()));
         AdvancementHelper.grant(player, AdvancementHelper.ADRENALINE_MODE);
         incrementStat(player, NBT_STAT_ADRENALINE_TRIGGERS);
+        syncHud(player);
     }
 
     public static void saveAdrenalineToNbt(ServerPlayer player, @Nullable AdrenalineState state) {
@@ -726,6 +893,8 @@ public final class GodKiRetentionTracker {
         }
         CompoundTag root = new CompoundTag();
         root.putInt(NBT_TICKS_LEFT, state.remainingTicks);
+        root.putInt("total_ticks", state.totalTicks);
+        root.putInt("extended_ticks", state.extendedTicks);
         CompoundTag statsTag = new CompoundTag();
         for (Map.Entry<String, Double> entry : state.multipliers.entrySet()) {
             statsTag.putDouble(entry.getKey(), entry.getValue());
@@ -751,10 +920,14 @@ public final class GodKiRetentionTracker {
         for (String key : statsTag.getAllKeys()) {
             multipliers.put(key, statsTag.getDouble(key));
         }
-        AdrenalineState state = new AdrenalineState(multipliers, ticksLeft);
+        int savedTotal = root.contains("total_ticks") ? root.getInt("total_ticks") : ticksLeft;
+        AdrenalineState state = new AdrenalineState(multipliers, Math.max(ticksLeft, savedTotal));
+        state.remainingTicks = ticksLeft;
+        state.extendedTicks = Math.max(0, root.getInt("extended_ticks"));
         ACTIVE_ADRENALINE.put(player.getUUID(), state);
         applyAdrenalineAttributes(player);
         applyAdrenalineStatusIcon(player, ticksLeft);
+        updateAdrenalineBossBar(player, state);
         AddonNetwork.sendToPlayerAndTracking(player, new SyncAbsorbedGodKiS2C(player.getUUID(), multipliers));
         return state;
     }
@@ -772,7 +945,6 @@ public final class GodKiRetentionTracker {
             player.removeEffect(AddonEffects.ADRENALINE_MODE.get());
         }
     }
-
     private static void applyAdrenalineAttributes(ServerPlayer player) {
         removeAdrenalineAttributes(player);
         double atkBonus = AddonConfig.ADRENALINE_ATTACK_SPEED_BONUS.get();
@@ -827,6 +999,9 @@ public final class GodKiRetentionTracker {
     public static void unloadPlayer(ServerPlayer player) {
         if (player == null) return;
         UUID id = player.getUUID();
+        LAST_HUD_SNAPSHOT.remove(id);
+        ADRENALINE_COOLDOWN_UNTIL.remove(id);
+        ADRENALINE_EXHAUSTION_UNTIL.remove(id);
         clearFlicker(id);
         clearEyeFade(id);
 
@@ -904,14 +1079,87 @@ public final class GodKiRetentionTracker {
         return player != null ? player.getPersistentData().getInt(NBT_STAT_ADRENALINE_KILLS) : 0;
     }
 
+    public static void clearPlayerStates(ServerPlayer player) {
+        if (player == null) return;
+        UUID id = player.getUUID();
+        ACTIVE_DIVINE.remove(id);
+        FLICKER_STATES.remove(id);
+        EYE_FADE_STATES.remove(id);
+        player.getPersistentData().remove(NBT_ROOT);
+        player.getPersistentData().remove(NBT_ADRENALINE_ROOT);
+        player.removeEffect(AddonEffects.DIVINE_POWER.get());
+        clearAdrenaline(player);
+        AddonNetwork.sendToPlayerAndTracking(player, new SyncAbsorbedGodKiS2C(id, Collections.emptyMap()));
+    }
+
+    private static final java.util.Set<UUID> SYNCING_HUD = java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Map<UUID, String> LAST_HUD_SNAPSHOT = new ConcurrentHashMap<>();
+
+    public static void syncHud(ServerPlayer player) {
+        if (player == null || player.connection == null) return;
+        UUID id = player.getUUID();
+        if (!SYNCING_HUD.add(id)) return;
+        try {
+            StatsData data = StatsProvider.get(StatsCapability.INSTANCE, player).orElse(null);
+            String raceName = (data != null && data.getCharacter() != null) ? data.getCharacter().getRaceName() : null;
+            boolean hasCreatedCharacter = raceName != null && !raceName.isEmpty() && !"none".equalsIgnoreCase(raceName);
+            if (!hasCreatedCharacter) {
+                String emptySnap = "0.0|0|1800|0|0|false|false|false";
+                if (!emptySnap.equals(LAST_HUD_SNAPSHOT.put(id, emptySnap))) {
+                    AddonNetwork.sendToPlayer(player, new SyncHudStateS2C(0.0, 0, 1800, 0, 0, false, false, false));
+                }
+                return;
+            }
+            boolean isSaiyan = "saiyan".equalsIgnoreCase(raceName);
+            if (!isSaiyan) {
+                clearPlayerStates(player);
+            }
+
+            double mastery = getDivineMastery(player);
+            AdrenalineState adr = ACTIVE_ADRENALINE.get(id);
+            int adrTicks = adr != null ? adr.remainingTicks : 0;
+            int defaultAdrTotal = Math.max(20, (int) Math.round(AddonConfig.ADRENALINE_DURATION_SECONDS.get() * 20.0));
+            int adrTotalTicks = adr != null ? Math.max(20, adr.totalTicks) : defaultAdrTotal;
+            int cdSec = getAdrenalineCooldownRemainingSeconds(player);
+            int exhSec = (getAdrenalineExhaustionRemainingTicks(player) + 19) / 20;
+            boolean divinePower = ACTIVE_DIVINE.containsKey(id);
+
+            boolean visible = isSaiyan && adrTicks > 0;
+            String snap = String.format(Locale.ROOT, "%.1f|%d|%d|%d|%d|%b|%b|%b", mastery, adrTicks, adrTotalTicks, cdSec, exhSec, divinePower, visible, isSaiyan);
+            if (!snap.equals(LAST_HUD_SNAPSHOT.put(id, snap))) {
+                AddonNetwork.sendToPlayer(player, new SyncHudStateS2C(mastery, adrTicks, adrTotalTicks, cdSec, exhSec, divinePower, visible, isSaiyan));
+            }
+        } finally {
+            SYNCING_HUD.remove(id);
+        }
+    }
+
+    private static boolean isSsjMasteredWithDivinePower(@Nullable StatsData data, boolean hasDivinePower) {
+        if (!hasDivinePower || data == null || data.getCharacter() == null) return false;
+        if (!data.getCharacter().hasActiveForm()) return false;
+        String group = data.getCharacter().getActiveFormGroup();
+        String form = data.getCharacter().getActiveForm();
+        if (!AddonConfig.TARGET_FORM_GROUP.get().equalsIgnoreCase(group)) {
+            return false;
+        }
+        if (form == null) return false;
+        return AddonConfig.TARGET_FORM_NAME.get().equalsIgnoreCase(form)
+                || HybridFormHelper.MASTERED_DIVINE_OUTLINE.equalsIgnoreCase(form)
+                || HybridFormHelper.isDivineOutlineFadeForm(form)
+                || form.startsWith(HybridFormHelper.EYE_FADE_DIVINE_PREFIX);
+    }
+
     public static void clearAll() {
         ACTIVE_ADRENALINE.clear();
         ADRENALINE_COOLDOWN_UNTIL.clear();
+        ADRENALINE_EXHAUSTION_UNTIL.clear();
         for (ServerBossEvent bar : ADRENALINE_BOSS_BARS.values()) { bar.removeAllPlayers(); }
         ADRENALINE_BOSS_BARS.clear();
         ACTIVE_DIVINE.clear();
         FLICKER_STATES.clear();
         EYE_FADE_STATES.clear();
         STATS_OWNER_CACHE.clear();
+        SYNCING_HUD.clear();
+        LAST_HUD_SNAPSHOT.clear();
     }
 }
