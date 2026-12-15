@@ -32,6 +32,27 @@ public final class DmzParticleHelper {
         }
     }
 
+    public static void spawnCircularSparks(ServerLevel level, double x, double y, double z, double ux, double uy, double uz, double vx, double vy, double vz, double radius, int count, double r, double g, double b) {
+        if (level == null || count <= 0) return;
+        int safeCount = Math.min(12, count);
+        ParticleOptions sparks = MainParticles.SPARKS.get();
+        double phase = level.random.nextDouble() * Math.PI * 2.0;
+        for (int i = 0; i < safeCount; i++) {
+            double angle = phase + (2.0 * Math.PI * i) / safeCount;
+            double cos = Math.cos(angle) * radius;
+            double sin = Math.sin(angle) * radius;
+            double px = x + ux * cos + vx * sin;
+            double py = y + uy * cos + vy * sin;
+            double pz = z + uz * cos + vz * sin;
+            if (sparks != null) {
+                level.sendParticles(sparks, px, py, pz, 0, r, g, b, 1.0);
+            } else {
+                DustParticleOptions fallback = (g > 0.5) ? FALLBACK_GOLD : FALLBACK_CRIMSON;
+                level.sendParticles(fallback, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
+            }
+        }
+    }
+
     public static void spawnSparks(ServerLevel level, double x, double y, double z, int count, double spreadX, double spreadY, double spreadZ, double r, double g, double b) {
         if (level == null || count <= 0) return;
         int safeCount = Math.min(24, count);

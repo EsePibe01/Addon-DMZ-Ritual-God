@@ -159,6 +159,7 @@ public abstract class GodRitualServiceMixin {
         data.restoreMultiplierGains(player, resourceSnapshot);
 
         data.getStatus().setGodRitualTicks(0);
+        data.getStatus().setGodRitualGlowStart(0L);
 
         int cooldownTicks = cfg.getCooldownTicks();
         if (cooldownTicks > 0) {

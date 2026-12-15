@@ -13,7 +13,10 @@
     "CharacterAuraMixin",
     "TransformationsHelperMixin"
   ],
-  "client": [],
+  "client": [
+    "GodRitualShellEffectMixin",
+    "AuraRendererMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

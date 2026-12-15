@@ -32,4 +32,15 @@ public abstract class GodRitualHelperMixin {
             cir.setReturnValue(true);
         }
     }
+
+    @Inject(method = "shellAlpha", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void dmzRitualMastered$onShellAlpha(StatsData stats, double time, CallbackInfoReturnable<Float> cir) {
+        if (stats == null || stats.getStatus() == null) return;
+        try {
+            if (!stats.getStatus().isInGodRitual()) {
+                cir.setReturnValue(0.0f);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 }

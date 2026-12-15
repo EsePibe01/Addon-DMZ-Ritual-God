@@ -179,6 +179,19 @@ public final class DivineClashHelper {
         return fallback;
     }
 
+    private static void sendCircularShockwaveRings(ServerPlayer anchor, Vec3 point, float shockScale, int shockTicks, int color1, int color2, boolean doubleRing) {
+        initDmzBridge();
+        if (dmzSendToTracking == null || dmzShockwaveCtor == null) return;
+        try {
+            Object pkt = dmzShockwaveCtor.newInstance(point.x, point.y, point.z, shockScale, color1, shockTicks);
+            dmzSendToTracking.invoke(null, pkt, anchor);
+            if (doubleRing) {
+                Object pkt2 = dmzShockwaveCtor.newInstance(point.x, point.y, point.z, shockScale * 0.72F, color2, Math.max(7, shockTicks - 3));
+                dmzSendToTracking.invoke(null, pkt2, anchor);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static void sendDmzNativeVfx(ServerPlayer anchor, Vec3 point, Vec3 axis, float burstScale, int burstTicks, float shockScale, int shockTicks, int color1, int color2, boolean doubleRing) {
         initDmzBridge();
         if (dmzSendToTracking == null) return;
@@ -393,18 +406,15 @@ public final class DivineClashHelper {
 
         if (AddonConfig.SUBTLE_PARTICLES.get()) {
             if (pvpBoost) {
-                sendDmzNativeVfx(attacker, point, axis, 4.2F, 13, 4.8F, 12, c1, c2, true);
-                level.sendParticles(ParticleTypes.FLASH, mx, my, mz, 1, 0.0, 0.0, 0.0, 0.0);
-                DmzParticleHelper.spawnSparks(level, mx, my, mz, 13, 0.42, 0.42, 0.42, r1, g1, b1);
-                DmzParticleHelper.spawnSparks(level, mx, my, mz, 10, 0.40, 0.40, 0.40, r2, g2, b2);
-                DmzParticleHelper.spawnDivine(level, mx, my, mz, 6, 0.36, 0.36, 0.36, r1, g1, b1);
-                DmzParticleHelper.spawnLightning(level, mx, my, mz, 5, 0.50, 0.50, 0.50, 0.18);
+                // Big, clean circular shockwave rings in PvP (no weird SPARKS/dust blobs)
+                sendCircularShockwaveRings(attacker, point, 4.4F, 11, c1, c2, true);
+                level.sendParticles(ParticleTypes.CRIT, mx, my, mz, 3, 0.18, 0.18, 0.18, 0.12);
+                DmzParticleHelper.spawnDivine(level, mx, my, mz, 2, 0.28, 0.28, 0.28, r1, g1, b1);
             } else {
-                sendDmzNativeVfx(attacker, point, axis, 2.5F, 9, 3.0F, 9, c1, c2, false);
-                DmzParticleHelper.spawnSparks(level, mx, my, mz, 7, 0.30, 0.30, 0.30, r1, g1, b1);
-                DmzParticleHelper.spawnSparks(level, mx, my, mz, 5, 0.28, 0.28, 0.28, r2, g2, b2);
-                DmzParticleHelper.spawnDivine(level, mx, my, mz, 3, 0.25, 0.25, 0.25, r1, g1, b1);
-                DmzParticleHelper.spawnLightning(level, mx, my, mz, 2, 0.35, 0.35, 0.35, 0.12);
+                // Big, clean circular shockwave ring in PvE with minimal crisp contact glint
+                sendCircularShockwaveRings(attacker, point, 3.0F, 9, c1, c2, false);
+                level.sendParticles(ParticleTypes.CRIT, mx, my, mz, 2, 0.14, 0.14, 0.14, 0.10);
+                DmzParticleHelper.spawnDivine(level, mx, my, mz, 1, 0.22, 0.22, 0.22, r1, g1, b1);
             }
         }
     }
@@ -462,11 +472,14 @@ public final class DivineClashHelper {
         // 3. Brutal launch + native DMZ wall/ground crater collision
         applyNativeLaunchAndCollision(target, axis, isPvpClash ? 2.75 : 2.40, isPvpClash ? 0.65 : 0.55, isPvpClash ? 7.2F : 6.0F, c1, c2);
 
-        // 4. Wide radial shockwave push (8.5 blocks; skips allied co-op partner; capped to 16 entities for TPS)
+        // 4. Wide radial shockwave push (8.5 blocks; skips allies, co-op players in PvE, and tamed pets; capped to 16 entities for TPS)
+        boolean targetIsPlayer = target instanceof ServerPlayer;
         AABB box = new AABB(mx - 8.5, my - 5.0, mz - 8.5, mx + 8.5, my + 5.0, mz + 8.5);
         int pushedCount = 0;
         for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box, LivingEntity::isAlive)) {
             if (entity == target || entity == partner) continue;
+            if (entity != attacker && entity.isAlliedTo(attacker)) continue;
+            if (entity != attacker && !targetIsPlayer && entity instanceof ServerPlayer) continue;
             if (entity instanceof TamableAnimal tamable && (tamable.isOwnedBy(attacker) || (partner != null && tamable.isOwnedBy(partner)))) {
                 continue;
             }
@@ -482,11 +495,14 @@ public final class DivineClashHelper {
             }
         }
 
-        // 5. Heavy camera shake & FOV punch for everyone within 24 blocks
-        double shakeRadiusSq = 24.0 * 24.0;
+        // 5. Full camera shake for participants; gentle subtle rumble only for nearby bystanders (<= 12 blocks) so coop isn't disrupted
+        double bystanderRadiusSq = 12.0 * 12.0;
         for (ServerPlayer viewer : level.players()) {
-            if (viewer.distanceToSqr(mx, my, mz) <= shakeRadiusSq) {
+            boolean isParticipant = (viewer == attacker || viewer == target || viewer == partner);
+            if (isParticipant) {
                 AddonNetwork.sendToPlayer(viewer, new AdrenalineBurstS2C(18, 14));
+            } else if (viewer.distanceToSqr(mx, my, mz) <= bystanderRadiusSq) {
+                AddonNetwork.sendToPlayer(viewer, new AdrenalineBurstS2C(6, 4));
             }
         }
 

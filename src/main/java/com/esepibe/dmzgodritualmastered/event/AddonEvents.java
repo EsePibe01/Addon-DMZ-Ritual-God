@@ -180,7 +180,7 @@ public final class AddonEvents {
                         && AddonConfig.SUBTLE_PARTICLES.get()
                         && adrenalineState.remainingTicks > 0
                         && adrenalineState.remainingTicks % 3 == 0
-                        && (serverPlayer.isSprinting() || serverPlayer.getAbilities().flying || serverPlayer.getDeltaMovement().horizontalDistanceSqr() > 0.04)) {
+                        && (serverPlayer.isSprinting() || serverPlayer.getAbilities().flying || (data.getSkills() != null && data.getSkills().isSkillActive("fly")) || serverPlayer.getDeltaMovement().horizontalDistanceSqr() > 0.04)) {
                     spawnAdrenalineTrail(serverPlayer);
                 }
                 if (adrenalineState.remainingTicks <= 0) {
@@ -615,9 +615,7 @@ public final class AddonEvents {
             double py = player.getY() + 1.0;
             double pz = player.getZ();
 
-            // Destello central + onda expansiva
-            serverLevel.sendParticles(ParticleTypes.FLASH, px, py, pz, 2, 0.0, 0.0, 0.0, 0.0);
-            serverLevel.sendParticles(ParticleTypes.EXPLOSION_EMITTER, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
+            // Onda expansiva limpia sin destello cegador
 
             // Anillo expansivo carmesi y dorado
             int ringPoints = 32;
@@ -978,7 +976,7 @@ public final class AddonEvents {
                                     victim.removeEffect(MobEffects.WITHER);
                                 }
                                 GodKiRetentionTracker.recordLethalSave(victim);
-                                DivineClashHelper.triggerImpactFrame(victim, 0.85f, 0.08f, 3, true);
+                                DivineClashHelper.triggerImpactFrame(victim, 0.85f, 0.08f, 3, false);
                                 AdvancementHelper.grant(victim, AdvancementHelper.SURVIVED_LETHAL_ADRENALINE);
                             }
                             divineState.adrenalineUsed = true;
